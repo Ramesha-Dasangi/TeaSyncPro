@@ -27,9 +27,6 @@ dist-ssr
 *.sw?
 run_server.bat
 
-# Design & Reference Diagrams (Local only)
-*ER_Diagram*
-*ER-Diagram*
-ER_Diagram_Reference*
-docs/TeaSyncPro_Final_Project_Report.md
+# Local-only documentation (not for GitHub)
+docs/
 
