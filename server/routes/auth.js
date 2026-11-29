@@ -109,6 +109,12 @@ router.post('/login', rateLimitLogin, async (req, res) => {
         supplierRecord = await getOne('SELECT supplier_id, name FROM supplier WHERE email = ? LIMIT 1', [user.email]);
       }
       if (!supplierRecord) {
+        supplierRecord = await getOne(
+          "SELECT supplier_id, name FROM supplier WHERE LOWER(REPLACE(name, ' ', '_')) = LOWER(?) OR LOWER(REPLACE(name, ' ', '')) = LOWER(?) LIMIT 1",
+          [user.username, user.username]
+        );
+      }
+      if (!supplierRecord) {
         supplierRecord = await getOne('SELECT supplier_id, name FROM supplier ORDER BY supplier_id ASC LIMIT 1');
       }
     }
