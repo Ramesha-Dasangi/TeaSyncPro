@@ -152,6 +152,31 @@ export default function LoginPage({ onLogin, onBack, theme, onToggleTheme, onReg
 
       {/* Right Login Panel */}
       <div className="login-right" style={{ position: 'relative' }}>
+        <div className="login-mobile-topbar">
+          {onBack ? (
+            <button type="button" className="login-mobile-back" onClick={onBack}>
+              <ArrowLeft size={16} />
+              <span>Home</span>
+            </button>
+          ) : <div />}
+          <div className="login-mobile-brand">
+            <div className="login-mobile-logo">
+              <Leaf size={16} color="white" />
+            </div>
+            <span>TeaSync Pro</span>
+          </div>
+          {onToggleTheme ? (
+            <button
+              type="button"
+              onClick={onToggleTheme}
+              className="theme-toggle-login-mobile"
+              title={theme === 'light' ? 'Switch to Dark Mode' : 'Switch to Light Mode'}
+            >
+              {theme === 'light' ? <Moon size={16} /> : <Sun size={16} style={{ color: '#fbbf24' }} />}
+            </button>
+          ) : <div />}
+        </div>
+
         {onToggleTheme && (
           <button
             onClick={onToggleTheme}

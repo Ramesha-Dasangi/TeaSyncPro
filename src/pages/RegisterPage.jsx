@@ -95,6 +95,18 @@ export default function RegisterPage({ onBack }) {
 
       <div className="login-right">
         <div className="login-card">
+          <div className="login-mobile-topbar" style={{ marginBottom: 18 }}>
+            <button type="button" className="login-mobile-back" onClick={onBack}>
+              <ArrowLeft size={16} />
+              <span>Back to Login</span>
+            </button>
+            <div className="login-mobile-brand">
+              <div className="login-mobile-logo">
+                <Leaf size={16} color="white" />
+              </div>
+              <span>TeaSync Pro</span>
+            </div>
+          </div>
           <div className="login-card-header">
             <h2>Supplier Registration</h2>
             <p>{step === 1 ? 'Step 1 of 2 — Personal & Contact Info' : 'Step 2 of 2 — Create Login Credentials'}</p>
