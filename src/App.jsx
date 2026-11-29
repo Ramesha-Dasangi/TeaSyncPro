@@ -11,7 +11,6 @@ import CollectionPage from './pages/CollectionPage';
 import ProductionPage from './pages/ProductionPage';
 import GradingPage from './pages/GradingPage';
 import InventoryPage from './pages/InventoryPage';
-import PlaceholderPage from './pages/PlaceholderPage';
 import WitheringPage from './pages/WitheringPage';
 import RollingPage from './pages/RollingPage';
 import AerationPage from './pages/AerationPage';
