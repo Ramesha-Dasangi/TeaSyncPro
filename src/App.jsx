@@ -50,6 +50,7 @@ function App() {
   const [view, setView] = useState('landing');
   const [user, setUser] = useState(null);
   const [currentPage, setCurrentPage] = useState('dashboard');
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [theme, setTheme] = useState(() => {
     return localStorage.getItem('teasync_theme') || 'light';
   });
@@ -181,9 +182,17 @@ function App() {
       {/* sidebar navigation */}
       <Sidebar
         currentPage={currentPage}
-        onNavigate={setCurrentPage}
+        onNavigate={(page) => {
+          setCurrentPage(page);
+          setMobileMenuOpen(false);
+        }}
         user={user}
-        onLogout={handleLogout}
+        onLogout={() => {
+          setMobileMenuOpen(false);
+          handleLogout();
+        }}
+        isOpen={mobileMenuOpen}
+        onClose={() => setMobileMenuOpen(false)}
       />
       <div className="main-area">
         {/* top navigation bar */}
@@ -193,6 +202,7 @@ function App() {
           theme={theme}
           onToggleTheme={toggleTheme}
           onNavigate={setCurrentPage}
+          onToggleMenu={() => setMobileMenuOpen(prev => !prev)}
         />
         {/* page content container */}
         <main className="page-content">
