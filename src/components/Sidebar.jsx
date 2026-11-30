@@ -1,8 +1,8 @@
-import React, { useState } from 'react';
+import React from 'react';
 import {
   LayoutDashboard, FileText, LogOut, Leaf, Factory,
   ClipboardList, Truck, Users, Settings, DollarSign, Package, ShieldCheck, User, Box,
-  Wind, RotateCw, Activity, Flame
+  Wind, RotateCw, Activity, Flame, X
 } from 'lucide-react';
 import { ROLES } from '../data/mockData';
 
@@ -36,58 +36,78 @@ const getNavItems = (role) => {
   return allItems.filter(item => item.roles.includes(role));
 };
 
-export default function Sidebar({ currentPage, onNavigate, user, onLogout }) {
+export default function Sidebar({ currentPage, onNavigate, user, onLogout, isOpen = false, onClose }) {
   const navItems = getNavItems(user.role);
   const initials = user.name.split(' ').map(n => n[0]).join('').slice(0, 2).toUpperCase();
 
   return (
-    <aside className="sidebar">
-      {/* Logo */}
-      <div className="sidebar-logo">
-        <div className="sidebar-logo-inner">
-          <div className="sidebar-logo-icon">
-            <Leaf size={22} color="white" />
-          </div>
-          <div className="sidebar-logo-text">
-            <h2>TeaSync Pro</h2>
-            <span>Estate Management System</span>
+    <>
+      <div
+        className={`sidebar-backdrop ${isOpen ? 'open' : ''}`}
+        onClick={onClose}
+        aria-hidden="true"
+      />
+      <aside className={`sidebar ${isOpen ? 'open' : ''}`}>
+        {/* Logo */}
+        <div className="sidebar-logo">
+          <div className="sidebar-logo-inner">
+            <div className="sidebar-logo-icon">
+              <Leaf size={22} color="white" />
+            </div>
+            <div className="sidebar-logo-text" style={{ flex: 1 }}>
+              <h2>TeaSync Pro</h2>
+              <span>Estate Management System</span>
+            </div>
+            {onClose && (
+              <button
+                type="button"
+                className="sidebar-close-btn"
+                onClick={onClose}
+                aria-label="Close navigation menu"
+              >
+                <X size={18} />
+              </button>
+            )}
           </div>
         </div>
-      </div>
 
-      {/* User Info */}
-      <div className="sidebar-user">
-        <div className="flex items-center gap-3">
-          <div className="sidebar-user-avatar">{initials}</div>
-          <div className="sidebar-user-info">
-            <div className="sidebar-user-name">{user.name}</div>
-            <div className="sidebar-user-role">{user.role}</div>
+        {/* User Info */}
+        <div className="sidebar-user">
+          <div className="flex items-center gap-3">
+            <div className="sidebar-user-avatar">{initials}</div>
+            <div className="sidebar-user-info">
+              <div className="sidebar-user-name">{user.name}</div>
+              <div className="sidebar-user-role">{user.role}</div>
+            </div>
           </div>
         </div>
-      </div>
 
-      {/* Navigation */}
-      <nav className="sidebar-nav">
-        <div className="sidebar-section-label">Navigation</div>
-        {navItems.map(item => (
-          <div
-            key={item.key}
-            className={`sidebar-nav-item ${currentPage === item.key ? 'active' : ''}`}
-            onClick={() => onNavigate(item.key)}
-          >
-            <item.icon size={17} />
-            {item.label}
-          </div>
-        ))}
-      </nav>
+        {/* Navigation */}
+        <nav className="sidebar-nav">
+          <div className="sidebar-section-label">Navigation</div>
+          {navItems.map(item => (
+            <div
+              key={item.key}
+              className={`sidebar-nav-item ${currentPage === item.key ? 'active' : ''}`}
+              onClick={() => {
+                onNavigate(item.key);
+                if (onClose) onClose();
+              }}
+            >
+              <item.icon size={17} />
+              {item.label}
+            </div>
+          ))}
+        </nav>
 
-      {/* Footer */}
-      <div className="sidebar-footer">
-        <button className="logout-btn" onClick={onLogout}>
-          <LogOut size={17} />
-          Sign Out
-        </button>
-      </div>
-    </aside>
+        {/* Footer */}
+        <div className="sidebar-footer">
+          <button className="logout-btn" onClick={onLogout}>
+            <LogOut size={17} />
+            Sign Out
+          </button>
+        </div>
+      </aside>
+    </>
   );
 }

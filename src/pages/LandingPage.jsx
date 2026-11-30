@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import {
   Leaf, ChevronRight, BarChart3, Truck, Factory, Package,
   Users, ShieldCheck, Star, ArrowRight, Play, CheckCircle,
-  Thermometer, Activity, Award, Sparkles, Clock, MapPin, Sun, Moon, Mail, Phone
+  Thermometer, Activity, Award, Sparkles, Clock, MapPin, Sun, Moon, Mail, Phone, Menu, X
 } from 'lucide-react';
 
 export default function LandingPage({ onGetStarted, theme, onToggleTheme }) {
@@ -11,6 +11,7 @@ export default function LandingPage({ onGetStarted, theme, onToggleTheme }) {
   const [counts, setCounts] = useState({ batches: 0, suppliers: 0, accuracy: 98, estates: 0 });
   const [dbTargets, setDbTargets] = useState({ batches: 0, suppliers: 0, accuracy: 98, estates: 0 });
   const [activeTab, setActiveTab] = useState('withering');
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
 
   // Fetch real counts from DB via public endpoint
   useEffect(() => {
@@ -164,7 +165,7 @@ export default function LandingPage({ onGetStarted, theme, onToggleTheme }) {
           <a href="#stats">Performance</a>
           <a href="#reviews">Testimonials</a>
         </div>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+        <div className="landing-nav-actions">
           {onToggleTheme && (
             <button
               onClick={onToggleTheme}
@@ -181,12 +182,12 @@ export default function LandingPage({ onGetStarted, theme, onToggleTheme }) {
               {theme === 'light' ? (
                 <>
                   <Moon size={16} style={{ color: '#64748b' }} />
-                  <span>Dark</span>
+                  <span className="theme-label">Dark</span>
                 </>
               ) : (
                 <>
                   <Sun size={16} style={{ color: '#fbbf24' }} />
-                  <span>Light</span>
+                  <span className="theme-label">Light</span>
                 </>
               )}
             </button>
@@ -195,8 +196,27 @@ export default function LandingPage({ onGetStarted, theme, onToggleTheme }) {
             <span>Sign In</span>
             <ChevronRight size={16} />
           </button>
+          <button
+            type="button"
+            className="landing-mobile-menu-btn"
+            onClick={() => setMobileNavOpen(prev => !prev)}
+            aria-label="Toggle navigation menu"
+          >
+            {mobileNavOpen ? <X size={20} /> : <Menu size={20} />}
+          </button>
         </div>
       </nav>
+
+      {/* Mobile Nav Dropdown */}
+      {mobileNavOpen && (
+        <div className="landing-mobile-drawer">
+          <a href="#factory-preview" onClick={() => setMobileNavOpen(false)}>Factory Live</a>
+          <a href="#quality" onClick={() => setMobileNavOpen(false)}>Purity &amp; Grading</a>
+          <a href="#features" onClick={() => setMobileNavOpen(false)}>Features</a>
+          <a href="#stats" onClick={() => setMobileNavOpen(false)}>Performance</a>
+          <a href="#reviews" onClick={() => setMobileNavOpen(false)}>Testimonials</a>
+        </div>
+      )}
 
       {/* ── HERO SECTION WITH REALISTIC TEA ESTATE IMAGERY ── */}
       <section className="landing-hero">

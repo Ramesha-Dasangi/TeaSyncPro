@@ -1,13 +1,18 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import { Bell, RefreshCw, Sun, Moon, X, CheckCircle, AlertCircle, Info, CheckCheck } from 'lucide-react';
+import { Bell, RefreshCw, Sun, Moon, X, CheckCircle, AlertCircle, Info, CheckCheck, Menu } from 'lucide-react';
 import { api } from '../services/api';
 import { PRODUCTION_BATCHES, SUPPLIER_PAYMENTS, TEA_COLLECTIONS } from '../data/mockData';
 
 const PAGE_TITLES = {
   dashboard:         { title: 'Dashboard',              subtitle: 'Estate-wide operations overview' },
+  withering:         { title: 'Withering Records',       subtitle: 'Leaf moisture reduction & trough monitoring' },
+  rolling:           { title: 'Rolling Records',         subtitle: 'Leaf twisting & cell rupture logs' },
+  aeration:          { title: 'Aeration Records',        subtitle: 'Fermentation chamber & humidity logs' },
+  drying:            { title: 'Drying Records',          subtitle: 'Fluid-bed firing & moisture lock logs' },
   collection:        { title: 'Leaf Collection',         subtitle: 'Tea leaf intake & daily schedules' },
   production:        { title: 'Production Batches',      subtitle: 'Factory batch processing tracker' },
   grading:           { title: 'Grading & Packaging',     subtitle: 'Finished tea grading & stock' },
+  packaging:         { title: 'Packaging Records',       subtitle: 'Lot packing & QR traceability labels' },
   inventory:         { title: 'Inventory',               subtitle: 'Stock management & warehouse' },
   suppliers:         { title: 'Suppliers',               subtitle: 'Supplier management & payment history' },
   employees:         { title: 'Employees',               subtitle: 'Staff management & attendance' },
@@ -92,7 +97,7 @@ function buildOfflineFallbackNotifications(user) {
   return items;
 }
 
-export default function TopHeader({ currentPage, user, theme, onToggleTheme, onNavigate }) {
+export default function TopHeader({ currentPage, user, theme, onToggleTheme, onNavigate, onToggleMenu }) {
   const page = PAGE_TITLES[currentPage] || PAGE_TITLES.dashboard;
   const now = new Date();
   const timeStr = now.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hour12: true });
@@ -181,9 +186,22 @@ export default function TopHeader({ currentPage, user, theme, onToggleTheme, onN
 
   return (
     <header className="top-header">
-      <div className="header-page-title">
-        <h1>{page.title}</h1>
-        <p>{page.subtitle} &nbsp;·&nbsp; {dateStr} &nbsp;·&nbsp; {timeStr}</p>
+      <div className="header-left-group">
+        {onToggleMenu && (
+          <button
+            type="button"
+            className="header-icon-btn mobile-menu-btn"
+            onClick={onToggleMenu}
+            title="Open Navigation Menu"
+            aria-label="Open Navigation Menu"
+          >
+            <Menu size={19} />
+          </button>
+        )}
+        <div className="header-page-title">
+          <h1>{page.title}</h1>
+          <p>{page.subtitle} &nbsp;·&nbsp; {dateStr} &nbsp;·&nbsp; {timeStr}</p>
+        </div>
       </div>
 
       <div className="header-actions">
@@ -195,15 +213,15 @@ export default function TopHeader({ currentPage, user, theme, onToggleTheme, onN
           style={{ display: 'flex', alignItems: 'center', gap: '6px', padding: '6px 12px', width: 'auto' }}
         >
           {theme === 'light' ? (
-            <><Moon size={16} style={{ color: '#475569' }} /><span style={{ fontSize: '0.78rem', fontWeight: 600 }}>Dark</span></>
+            <><Moon size={16} style={{ color: '#475569' }} /><span className="theme-label" style={{ fontSize: '0.78rem', fontWeight: 600 }}>Dark</span></>
           ) : (
-            <><Sun size={16} style={{ color: '#fbbf24' }} /><span style={{ fontSize: '0.78rem', fontWeight: 600 }}>Light</span></>
+            <><Sun size={16} style={{ color: '#fbbf24' }} /><span className="theme-label" style={{ fontSize: '0.78rem', fontWeight: 600 }}>Light</span></>
           )}
         </button>
 
         <div className="live-badge">
           <span className="live-dot"></span>
-          LIVE
+          <span className="live-text">LIVE</span>
         </div>
 
         {/* Notification Bell */}
@@ -235,15 +253,18 @@ export default function TopHeader({ currentPage, user, theme, onToggleTheme, onN
                 style={{ position: 'fixed', inset: 0, zIndex: 998 }}
                 onClick={() => setShowNotif(false)}
               />
-              <div style={{
-                position: 'absolute', top: 'calc(100% + 10px)', right: 0,
-                width: 350, zIndex: 999,
-                background: 'var(--bg-card)',
-                border: '1px solid var(--border-color)',
-                borderRadius: 14,
-                boxShadow: '0 12px 40px rgba(0,0,0,0.18)',
-                overflow: 'hidden',
-              }}>
+              <div
+                className="notif-dropdown"
+                style={{
+                  position: 'absolute', top: 'calc(100% + 10px)', right: 0,
+                  width: 350, zIndex: 999,
+                  background: 'var(--bg-card)',
+                  border: '1px solid var(--border-color)',
+                  borderRadius: 14,
+                  boxShadow: '0 12px 40px rgba(0,0,0,0.18)',
+                  overflow: 'hidden',
+                }}
+              >
                 {/* Header */}
                 <div style={{
                   display: 'flex', alignItems: 'center', justifyContent: 'space-between',
