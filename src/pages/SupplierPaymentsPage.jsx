@@ -3,39 +3,38 @@ import {
   DollarSign, Receipt, Calendar, ArrowUpRight, CheckCircle2,
   Clock, FileText, Printer, X, Download, ShieldCheck
 } from 'lucide-react';
-import { SUPPLIER_PAYMENTS, SUPPLIERS, TEA_COLLECTIONS, DAILY_LEAF_RATES } from '../data/mockData';
 import { api } from '../services/api';
 
 export default function SupplierPaymentsPage({ user }) {
   const supplierId = user?.supplier_id || 1;
-  const [supplier, setSupplier] = useState(SUPPLIERS.find(s => s.supplier_id === supplierId) || SUPPLIERS[0]);
-  const [myPayments, setMyPayments] = useState(SUPPLIER_PAYMENTS.filter(p => p.supplier_id === supplierId));
-  const [myCollections, setMyCollections] = useState(TEA_COLLECTIONS.filter(c => c.supplier_id === supplierId));
-  const [currentRate, setCurrentRate] = useState(DAILY_LEAF_RATES[0]?.rate_per_kg || 148.50);
+  const [supplier, setSupplier] = useState({ supplier_id: supplierId, name: user?.name || 'Supplier', supplier_type: 'Smallholder', bank_name: '', bank_account: '' });
+  const [myPayments, setMyPayments] = useState([]);
+  const [myCollections, setMyCollections] = useState([]);
+  const [currentRate, setCurrentRate] = useState(0);
 
   useEffect(() => {
-    // Load real payments and collections for this supplier
-    api.getSupplierPayments().then(data => {
-      if (data && data.length) {
+    const loadSupplierFinancials = () => {
+      api.getSupplierPayments().then(data => {
         setMyPayments(
-          data
-            .filter(p => p.supplier_id === supplierId)
+          (Array.isArray(data) ? data : [])
+            .filter(p => Number(p.supplier_id) === Number(supplierId))
             .map(p => ({ ...p, amount: p.net_payable ?? p.amount ?? 0 }))
         );
-      }
-    });
-    api.getCollections().then(data => {
-      if (data && data.length) setMyCollections(data.filter(c => c.supplier_id === supplierId));
-    });
-    api.getSuppliers().then(data => {
-      if (data && data.length) {
-        const found = data.find(s => s.supplier_id === supplierId);
+      });
+      api.getCollections().then(data => {
+        setMyCollections((Array.isArray(data) ? data : []).filter(c => Number(c.supplier_id) === Number(supplierId)));
+      });
+      api.getSuppliers().then(data => {
+        const found = (Array.isArray(data) ? data : []).find(s => Number(s.supplier_id) === Number(supplierId));
         if (found) setSupplier(found);
-      }
-    });
-    api.getRates().then(data => {
-      if (data && data.length) setCurrentRate(data[0].rate_per_kg);
-    });
+      });
+      api.getRates().then(data => {
+        if (Array.isArray(data) && data.length) setCurrentRate(data[0].rate_per_kg);
+      });
+    };
+    loadSupplierFinancials();
+    window.addEventListener('teasync:data-changed', loadSupplierFinancials);
+    return () => window.removeEventListener('teasync:data-changed', loadSupplierFinancials);
   }, [supplierId]);
 
   // Compute stats
