@@ -4,29 +4,28 @@ import {
   Plus, Pencil, Trash2, Search, X, ChevronRight, Printer,
   ShieldCheck, TrendingUp, Package, AlertCircle,
   UserCheck, Settings, Phone, Mail, Briefcase, Building2,
-  Bell, Shield, Database, Globe, Palette, Save
+  Bell, Shield, Database, Globe, Palette, Save, Download
 } from 'lucide-react';
-import {
-  ROLES, USERS, SUPPLIERS, COLLECTION_SCHEDULES,
-  DAILY_LEAF_RATES, TEA_GRADES, FINISHED_OUTPUTS,
-  PRODUCTION_BATCHES, TEA_COLLECTIONS, WITHERING_RECORDS
-} from '../data/mockData';
+import { ROLES } from '../data/mockData';
 import { api } from '../services/api';
 
 // ─── helpers ────────────────────────────────────────────────────────────────
 const fmtDate = (d) => d ? new Date(d).toLocaleDateString('en-GB') : '—';
 const fmtCur  = (n) => `Rs. ${Number(n).toLocaleString('en-LK', { minimumFractionDigits: 2 })}`;
 
-function Notification({ msg, onClose }) {
+function Notification({ notice, onClose }) {
+  if (!notice) return null;
+  const msg = typeof notice === 'string' ? notice : notice.msg;
+  const isError = typeof notice === 'object' && notice.type === 'error';
   if (!msg) return null;
   return (
     <div style={{
       position: 'fixed', top: 24, right: 24, zIndex: 9999,
-      background: '#16a34a', color: '#fff', borderRadius: 10,
+      background: isError ? '#dc2626' : '#16a34a', color: '#fff', borderRadius: 10,
       padding: '14px 22px', boxShadow: '0 4px 20px rgba(0,0,0,0.25)',
       display: 'flex', alignItems: 'center', gap: 12, minWidth: 280
     }}>
-      <ShieldCheck size={18} />
+      {isError ? <AlertCircle size={18} /> : <ShieldCheck size={18} />}
       <span style={{ flex: 1, fontSize: 14, fontWeight: 500 }}>{msg}</span>
       <button onClick={onClose} style={{ background: 'none', border: 'none', color: '#fff', cursor: 'pointer' }}><X size={16} /></button>
     </div>
@@ -59,48 +58,93 @@ function FormRow({ label, children }) {
 // ─── USERS TAB ───────────────────────────────────────────────────────────────
 function UsersTab({ notify }) {
   const [records, setRecords] = useState([]);
+  const [employees, setEmployees] = useState([]);
+  const [suppliersCount, setSuppliersCount] = useState(0);
   const [search, setSearch] = useState('');
   const [showAdd, setShowAdd] = useState(false);
   const [editItem, setEditItem] = useState(null);
   const [deleteItem, setDeleteItem] = useState(null);
-  const emptyForm = { name: '', username: '', password: '', role: ROLES.WITHERING_OFFICER, employee_id: '' };
+  const emptyForm = { name: '', username: '', email: '', password: '', role: ROLES.WITHERING_OFFICER, status: 'Active', employee_id: '' };
   const [form, setForm] = useState(emptyForm);
 
+  const loadUsers = async () => {
+    const [data, emps, sups] = await Promise.all([api.getUsers(), api.getEmployees(), api.getSuppliers()]);
+    if (data) setRecords(data.map(u => ({ ...u, name: u.name || u.username, status: u.status || 'Active' })));
+    if (emps) setEmployees(emps);
+    if (Array.isArray(sups)) setSuppliersCount(sups.length);
+  };
+
   useEffect(() => {
-    api.getUsers().then(data => {
-      if (data) setRecords(data.map(u => ({ ...u, name: u.name || u.username })));
-    });
+    loadUsers();
+    const handler = () => loadUsers();
+    window.addEventListener('teasync:data-changed', handler);
+    return () => window.removeEventListener('teasync:data-changed', handler);
   }, []);
 
   const filtered = records.filter(r =>
-    r.name.toLowerCase().includes(search.toLowerCase()) ||
-    r.username.toLowerCase().includes(search.toLowerCase()) ||
-    r.role.toLowerCase().includes(search.toLowerCase())
+    (r.name || '').toLowerCase().includes(search.toLowerCase()) ||
+    (r.username || '').toLowerCase().includes(search.toLowerCase()) ||
+    (r.role || '').toLowerCase().includes(search.toLowerCase())
   );
 
   const roleOptions = Object.values(ROLES);
   const kpiCards = [
     { label: 'Total Users', value: records.length, icon: Users, color: '#10b981' },
-    { label: 'Active Roles', value: new Set(records.map(r => r.role)).size, icon: ShieldCheck, color: '#3b82f6' },
-    { label: 'Officers', value: records.filter(r => r.role !== ROLES.ADMIN && r.role !== ROLES.FACTORY_MANAGER && r.role !== ROLES.SUPPLIER).length, icon: Award, color: '#8b5cf6' },
-    { label: 'Suppliers', value: records.filter(r => r.role === ROLES.SUPPLIER).length, icon: Truck, color: '#f59e0b' },
+    { label: 'Active Accounts', value: records.filter(r => (r.status || 'Active') === 'Active').length, icon: ShieldCheck, color: '#3b82f6' },
+    { label: 'Active Roles', value: new Set(records.map(r => r.role)).size, icon: Award, color: '#8b5cf6' },
+    { label: 'Registered Suppliers', value: suppliersCount, icon: Truck, color: '#f59e0b' },
   ];
 
-  const handleAdd = () => {
-    const newId = Math.max(...records.map(r => r.user_id)) + 1;
-    setRecords(prev => [...prev, { ...form, user_id: newId, employee_id: form.employee_id ? Number(form.employee_id) : null }]);
+  const handleAdd = async () => {
+    const saved = await api.createUser({
+      username: form.username.trim(),
+      email: form.email?.trim() || null,
+      password: form.password,
+      role: form.role,
+      status: form.status || 'Active',
+      employee_id: form.employee_id ? Number(form.employee_id) : null
+    });
+    if (saved?.__error) { notify(saved.error, 'error'); return; }
+    if (saved && !saved.__offline) {
+      setRecords(prev => [...prev, { ...saved, name: saved.name || form.name || saved.username }]);
+    } else {
+      const newId = Math.max(0, ...records.map(r => r.user_id || 0)) + 1;
+      setRecords(prev => [...prev, { ...form, user_id: newId, employee_id: form.employee_id ? Number(form.employee_id) : null }]);
+    }
     setShowAdd(false); setForm(emptyForm);
-    notify('User added successfully!');
+    notify('User created and saved to database!');
   };
-  const handleEdit = () => {
-    setRecords(prev => prev.map(r => r.user_id === editItem.user_id ? { ...editItem } : r));
+
+  const handleEdit = async () => {
+    const saved = await api.updateUser(editItem.user_id, {
+      username: editItem.username.trim(),
+      email: editItem.email?.trim() || null,
+      password: editItem.password || undefined,
+      role: editItem.role,
+      status: editItem.status || 'Active',
+      employee_id: editItem.employee_id ? Number(editItem.employee_id) : null
+    });
+    if (saved?.__error) { notify(saved.error, 'error'); return; }
+    const updatedRow = saved && !saved.__offline ? saved : editItem;
+    setRecords(prev => prev.map(r => r.user_id === editItem.user_id ? { ...updatedRow, name: updatedRow.name || editItem.name } : r));
     setEditItem(null);
-    notify('User updated successfully!');
+    notify('User account & role updated in database!');
   };
-  const handleDelete = () => {
+
+  const handleToggleStatus = async (userRow) => {
+    const nextStatus = (userRow.status || 'Active') === 'Active' ? 'Inactive' : 'Active';
+    const saved = await api.updateUser(userRow.user_id, { status: nextStatus });
+    if (saved?.__error) { notify(saved.error, 'error'); return; }
+    setRecords(prev => prev.map(r => r.user_id === userRow.user_id ? { ...r, status: nextStatus } : r));
+    notify(`User ${userRow.username} set to ${nextStatus}.`);
+  };
+
+  const handleDelete = async () => {
+    const res = await api.deleteUser(deleteItem.user_id);
+    if (res?.__error) { notify(res.error, 'error'); setDeleteItem(null); return; }
     setRecords(prev => prev.filter(r => r.user_id !== deleteItem.user_id));
     setDeleteItem(null);
-    notify('User deleted successfully!');
+    notify('User deleted from database!');
   };
 
   return (
@@ -137,7 +181,7 @@ function UsersTab({ notify }) {
           <table style={{ width: '100%', borderCollapse: 'collapse' }}>
             <thead>
               <tr style={{ background: 'var(--table-header-bg)', borderBottom: '2px solid var(--border-color)' }}>
-                {['ID', 'Name', 'Username', 'Role', 'Emp ID'].map(h => (
+                {['ID', 'Name', 'Username', 'Role', 'Status', 'Emp ID'].map(h => (
                   <th key={h} style={{ padding: '12px 16px', textAlign: 'left', fontSize: 12, fontWeight: 700, color: 'var(--text-secondary)', textTransform: 'uppercase' }}>{h}</th>
                 ))}
                 <th style={{ padding: '12px 16px', textAlign: 'center', fontSize: 12, fontWeight: 700, color: 'var(--text-secondary)', textTransform: 'uppercase' }}>Actions</th>
@@ -152,11 +196,22 @@ function UsersTab({ notify }) {
                   <td style={{ padding: '10px 16px' }}>
                     <span className={`status-badge-${r.role === ROLES.ADMIN ? 'completed' : r.role === ROLES.FACTORY_MANAGER ? 'in-progress' : 'pending'}`}>{r.role}</span>
                   </td>
+                  <td style={{ padding: '10px 16px' }}>
+                    <button
+                      type="button"
+                      onClick={() => handleToggleStatus(r)}
+                      title="Click to Enable / Disable User"
+                      className={(r.status || 'Active') === 'Active' ? 'status-badge-completed' : 'status-badge-pending'}
+                      style={{ cursor: 'pointer', border: 'none' }}
+                    >
+                      {r.status || 'Active'}
+                    </button>
+                  </td>
                   <td style={{ padding: '10px 16px', fontSize: 13, color: 'var(--text-secondary)' }}>{r.employee_id ?? '—'}</td>
                   <td style={{ padding: '10px 16px', textAlign: 'center' }}>
                     <div style={{ display: 'flex', gap: 8, justifyContent: 'center' }}>
-                      <button className="action-btn-edit" onClick={() => setEditItem({ ...r })}><Pencil size={14} /></button>
-                      <button className="action-btn-delete" onClick={() => setDeleteItem(r)}><Trash2 size={14} /></button>
+                      <button className="action-btn-edit" title="Edit User / Assign Role" onClick={() => setEditItem({ ...r, password: '' })}><Pencil size={14} /></button>
+                      <button className="action-btn-delete" title="Delete User" onClick={() => setDeleteItem(r)}><Trash2 size={14} /></button>
                     </div>
                   </td>
                 </tr>
@@ -169,34 +224,61 @@ function UsersTab({ notify }) {
       {/* Add Modal */}
       {showAdd && (
         <Modal title="Add New User" onClose={() => setShowAdd(false)}>
-          <FormRow label="Full Name"><input className="input-field" value={form.name} onChange={e => setForm(p => ({ ...p, name: e.target.value }))} placeholder="Kamal Perera" /></FormRow>
-          <FormRow label="Username"><input className="input-field" value={form.username} onChange={e => setForm(p => ({ ...p, username: e.target.value }))} placeholder="kamal01" /></FormRow>
-          <FormRow label="Password"><input className="input-field" type="password" value={form.password} onChange={e => setForm(p => ({ ...p, password: e.target.value }))} placeholder="••••••••" /></FormRow>
-          <FormRow label="Role">
-            <select className="select-field" value={form.role} onChange={e => setForm(p => ({ ...p, role: e.target.value }))}>
-              {roleOptions.map(r => <option key={r} value={r}>{r}</option>)}
-            </select>
-          </FormRow>
-          <FormRow label="Employee ID"><input className="input-field" type="number" value={form.employee_id} onChange={e => setForm(p => ({ ...p, employee_id: e.target.value }))} placeholder="1" /></FormRow>
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
+            <FormRow label="Username *"><input className="input-field" value={form.username} onChange={e => setForm(p => ({ ...p, username: e.target.value }))} placeholder="kamal01" /></FormRow>
+            <FormRow label="Email"><input className="input-field" type="email" value={form.email} onChange={e => setForm(p => ({ ...p, email: e.target.value }))} placeholder="user@teasyncpro.lk" /></FormRow>
+            <FormRow label="Password * (min 6)"><input className="input-field" type="password" value={form.password} onChange={e => setForm(p => ({ ...p, password: e.target.value }))} placeholder="••••••••" /></FormRow>
+            <FormRow label="Assign Role">
+              <select className="select-field" value={form.role} onChange={e => setForm(p => ({ ...p, role: e.target.value }))}>
+                {roleOptions.map(r => <option key={r} value={r}>{r}</option>)}
+              </select>
+            </FormRow>
+            <FormRow label="Account Status">
+              <select className="select-field" value={form.status} onChange={e => setForm(p => ({ ...p, status: e.target.value }))}>
+                <option value="Active">Active</option>
+                <option value="Inactive">Inactive</option>
+              </select>
+            </FormRow>
+            <FormRow label="Link Employee (Optional)">
+              <select className="select-field" value={form.employee_id} onChange={e => setForm(p => ({ ...p, employee_id: e.target.value }))}>
+                <option value="">— None —</option>
+                {employees.map(emp => <option key={emp.employee_id} value={emp.employee_id}>#{emp.employee_id} — {emp.name}</option>)}
+              </select>
+            </FormRow>
+          </div>
           <div style={{ display: 'flex', gap: 10, justifyContent: 'flex-end', marginTop: 20 }}>
             <button className="btn-secondary" onClick={() => setShowAdd(false)}>Cancel</button>
-            <button className="btn-primary" onClick={handleAdd} disabled={!form.name || !form.username}>Add User</button>
+            <button className="btn-primary" onClick={handleAdd} disabled={!form.username || !form.password}>Add User</button>
           </div>
         </Modal>
       )}
 
       {/* Edit Modal */}
       {editItem && (
-        <Modal title="Edit User" onClose={() => setEditItem(null)}>
-          <FormRow label="Full Name"><input className="input-field" value={editItem.name} onChange={e => setEditItem(p => ({ ...p, name: e.target.value }))} /></FormRow>
-          <FormRow label="Username"><input className="input-field" value={editItem.username} onChange={e => setEditItem(p => ({ ...p, username: e.target.value }))} /></FormRow>
-          <FormRow label="Password"><input className="input-field" type="password" value={editItem.password} onChange={e => setEditItem(p => ({ ...p, password: e.target.value }))} /></FormRow>
-          <FormRow label="Role">
-            <select className="select-field" value={editItem.role} onChange={e => setEditItem(p => ({ ...p, role: e.target.value }))}>
-              {roleOptions.map(r => <option key={r} value={r}>{r}</option>)}
-            </select>
-          </FormRow>
-          <FormRow label="Employee ID"><input className="input-field" type="number" value={editItem.employee_id ?? ''} onChange={e => setEditItem(p => ({ ...p, employee_id: e.target.value ? Number(e.target.value) : null }))} /></FormRow>
+        <Modal title="Edit User & Role Assignment" onClose={() => setEditItem(null)}>
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
+            <FormRow label="Username"><input className="input-field" value={editItem.username} onChange={e => setEditItem(p => ({ ...p, username: e.target.value }))} /></FormRow>
+            <FormRow label="Email"><input className="input-field" type="email" value={editItem.email || ''} onChange={e => setEditItem(p => ({ ...p, email: e.target.value }))} /></FormRow>
+            <FormRow label="New Password (optional)"><input className="input-field" type="password" value={editItem.password || ''} onChange={e => setEditItem(p => ({ ...p, password: e.target.value }))} placeholder="Leave blank to keep current" /></FormRow>
+            <FormRow label="Assign Role">
+              <select className="select-field" value={editItem.role} onChange={e => setEditItem(p => ({ ...p, role: e.target.value }))}>
+                {editItem.role === 'Unassigned' && <option value="Unassigned">Unassigned (Assign a Role)</option>}
+                {roleOptions.map(r => <option key={r} value={r}>{r}</option>)}
+              </select>
+            </FormRow>
+            <FormRow label="Account Status">
+              <select className="select-field" value={editItem.status || 'Active'} onChange={e => setEditItem(p => ({ ...p, status: e.target.value }))}>
+                <option value="Active">Active</option>
+                <option value="Inactive">Inactive</option>
+              </select>
+            </FormRow>
+            <FormRow label="Link Employee">
+              <select className="select-field" value={editItem.employee_id ?? ''} onChange={e => setEditItem(p => ({ ...p, employee_id: e.target.value ? Number(e.target.value) : null }))}>
+                <option value="">— None —</option>
+                {employees.map(emp => <option key={emp.employee_id} value={emp.employee_id}>#{emp.employee_id} — {emp.name}</option>)}
+              </select>
+            </FormRow>
+          </div>
           <div style={{ display: 'flex', gap: 10, justifyContent: 'flex-end', marginTop: 20 }}>
             <button className="btn-secondary" onClick={() => setEditItem(null)}>Cancel</button>
             <button className="btn-primary" onClick={handleEdit}>Save Changes</button>
@@ -209,7 +291,7 @@ function UsersTab({ notify }) {
         <Modal title="Delete User" onClose={() => setDeleteItem(null)}>
           <div style={{ textAlign: 'center', padding: '10px 0 20px' }}>
             <Trash2 size={40} color="#ef4444" style={{ marginBottom: 12 }} />
-            <p style={{ color: 'var(--text-primary)', marginBottom: 6 }}>Delete user <strong>{deleteItem.name}</strong>?</p>
+            <p style={{ color: 'var(--text-primary)', marginBottom: 6 }}>Delete user <strong>{deleteItem.name}</strong> ({deleteItem.username})?</p>
             <p style={{ fontSize: 13, color: 'var(--text-secondary)' }}>This action cannot be undone.</p>
           </div>
           <div style={{ display: 'flex', gap: 10, justifyContent: 'flex-end' }}>
@@ -223,7 +305,7 @@ function UsersTab({ notify }) {
 }
 
 // ─── SUPPLIERS TAB ───────────────────────────────────────────────────────────
-function SuppliersTab({ notify }) {
+function SuppliersTab({ notify, isReadOnly = false }) {
   const [records, setRecords] = useState([]);
   const [search, setSearch] = useState('');
   const [filterType, setFilterType] = useState('All');
@@ -255,39 +337,45 @@ function SuppliersTab({ notify }) {
 
   const kpiCards = [
     { label: 'Total Suppliers', value: records.length, icon: Truck, color: '#10b981' },
-    { label: 'Commercial', value: records.filter(r => r.supplier_type === 'Commercial').length, icon: TrendingUp, color: '#3b82f6' },
-    { label: 'Internal Pluckers', value: records.filter(r => r.supplier_type === 'Internal Plucker').length, icon: Users, color: '#8b5cf6' },
-    { label: 'Active', value: records.filter(r => r.status === 'Active').length, icon: Award, color: '#f59e0b' },
+    { label: 'Smallholder', value: records.filter(r => r.supplier_type === 'Smallholder').length, icon: Users, color: '#3b82f6' },
+    { label: 'Commercial', value: records.filter(r => r.supplier_type === 'Commercial').length, icon: TrendingUp, color: '#8b5cf6' },
+    { label: 'Internal Pluckers', value: records.filter(r => r.supplier_type === 'Internal Plucker').length, icon: Award, color: '#f59e0b' },
   ];
+
+  const supplierTypes = Array.from(new Set(['Smallholder', 'Commercial', 'Internal Plucker', ...records.map(r => r.supplier_type).filter(Boolean)]));
 
   const handleAdd = async () => {
     const regDate = new Date().toISOString().slice(0, 10);
     const saved = await api.createSupplier({ ...form, registered_date: regDate });
-    const newId = saved?.supplier_id || (Math.max(...records.map(r => r.supplier_id), 0) + 1);
-    setRecords(prev => [...prev, { ...form, supplier_id: newId, join_date: saved?.registered_date || regDate }]);
+    if (saved?.__error) { notify(saved.error, 'error'); return; }
+    const newId = (!saved?.__offline && saved?.supplier_id) ? saved.supplier_id : (Math.max(0, ...records.map(r => r.supplier_id || 0)) + 1);
+    setRecords(prev => [...prev, { ...form, ...(saved && !saved.__offline ? saved : {}), supplier_id: newId, join_date: saved?.registered_date || regDate, status: form.status || 'Active' }]);
     setShowAdd(false); setForm(emptyForm);
-    notify('Supplier added successfully!');
+    notify('Supplier added to database!');
   };
   const handleEdit = async () => {
-    await api.updateSupplier(editItem.supplier_id, editItem);
-    setRecords(prev => prev.map(r => r.supplier_id === editItem.supplier_id ? { ...editItem } : r));
+    const saved = await api.updateSupplier(editItem.supplier_id, editItem);
+    if (saved?.__error) { notify(saved.error, 'error'); return; }
+    const updatedRow = saved && !saved.__offline ? { ...editItem, ...saved, join_date: saved.registered_date || editItem.join_date } : editItem;
+    setRecords(prev => prev.map(r => r.supplier_id === editItem.supplier_id ? updatedRow : r));
     setEditItem(null);
-    notify('Supplier updated successfully!');
+    notify('Supplier updated in database!');
   };
   const handleDelete = async () => {
-    await api.deleteSupplier(deleteItem.supplier_id);
+    const res = await api.deleteSupplier(deleteItem.supplier_id);
+    if (res?.__error) { notify(res.error, 'error'); setDeleteItem(null); return; }
     setRecords(prev => prev.filter(r => r.supplier_id !== deleteItem.supplier_id));
     setDeleteItem(null);
-    notify('Supplier deleted successfully!');
+    notify('Supplier deleted from database!');
   };
 
   const SupplierForm = ({ data, onChange }) => (
     <>
       <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
         <FormRow label="Full Name"><input className="input-field" value={data.name} onChange={e => onChange(p => ({ ...p, name: e.target.value }))} placeholder="Supplier name" /></FormRow>
-        <FormRow label="Type">
+        <FormRow label="Supplier Type">
           <select className="select-field" value={data.supplier_type} onChange={e => onChange(p => ({ ...p, supplier_type: e.target.value }))}>
-            <option>Commercial</option><option>Internal Plucker</option>
+            {supplierTypes.map(t => <option key={t} value={t}>{t}</option>)}
           </select>
         </FormRow>
         <FormRow label="Phone"><input className="input-field" value={data.phone} onChange={e => onChange(p => ({ ...p, phone: e.target.value }))} placeholder="07XXXXXXXX" /></FormRow>
@@ -339,15 +427,20 @@ function SuppliersTab({ notify }) {
             <Search size={15} style={{ position: 'absolute', left: 10, top: '50%', transform: 'translateY(-50%)', color: 'var(--text-secondary)' }} />
             <input className="input-field" value={search} onChange={e => setSearch(e.target.value)} placeholder="Search suppliers…" style={{ paddingLeft: 32, width: 240 }} />
           </div>
-          <select className="select-field" value={filterType} onChange={e => setFilterType(e.target.value)} style={{ width: 180 }}>
+          <select className="select-field" value={filterType} onChange={e => setFilterType(e.target.value)} style={{ width: 190 }}>
             <option value="All">All Types</option>
-            <option value="Commercial">Commercial</option>
-            <option value="Internal Plucker">Internal Plucker</option>
+            {supplierTypes.map(t => <option key={t} value={t}>{t}</option>)}
           </select>
         </div>
-        <button className="btn-primary" onClick={() => { setForm(emptyForm); setShowAdd(true); }}>
-          <Plus size={15} /> Add Supplier
-        </button>
+        {isReadOnly ? (
+          <span className="status-badge-pending" style={{ padding: '6px 12px', fontSize: 12 }}>
+            View-Only Supplier Directory
+          </span>
+        ) : (
+          <button className="btn-primary" onClick={() => { setForm(emptyForm); setShowAdd(true); }}>
+            <Plus size={15} /> Add Supplier
+          </button>
+        )}
       </div>
 
       <div className="content-card" style={{ padding: 0, overflow: 'hidden' }}>
@@ -355,7 +448,10 @@ function SuppliersTab({ notify }) {
           <table style={{ width: '100%', borderCollapse: 'collapse' }}>
             <thead>
               <tr style={{ background: 'var(--table-header-bg)', borderBottom: '2px solid var(--border-color)' }}>
-                {['ID', 'Name', 'Type', 'Phone', 'Payment', 'Join Date', 'Status', 'Actions'].map(h => (
+                {(isReadOnly
+                  ? ['ID', 'Name', 'Type', 'Phone', 'Payment', 'Join Date', 'Status']
+                  : ['ID', 'Name', 'Type', 'Phone', 'Payment', 'Join Date', 'Status', 'Actions']
+                ).map(h => (
                   <th key={h} style={{ padding: '12px 14px', textAlign: h === 'Actions' ? 'center' : 'left', fontSize: 12, fontWeight: 700, color: 'var(--text-secondary)', textTransform: 'uppercase' }}>{h}</th>
                 ))}
               </tr>
@@ -370,12 +466,14 @@ function SuppliersTab({ notify }) {
                   <td style={{ padding: '10px 14px', fontSize: 13, color: 'var(--text-secondary)' }}>{r.payment}</td>
                   <td style={{ padding: '10px 14px', fontSize: 13, color: 'var(--text-secondary)' }}>{fmtDate(r.join_date)}</td>
                   <td style={{ padding: '10px 14px' }}><span className={r.status === 'Active' ? 'status-badge-completed' : 'status-badge-pending'}>{r.status}</span></td>
-                  <td style={{ padding: '10px 14px', textAlign: 'center' }}>
-                    <div style={{ display: 'flex', gap: 8, justifyContent: 'center' }}>
-                      <button className="action-btn-edit" onClick={() => setEditItem({ ...r })}><Pencil size={14} /></button>
-                      <button className="action-btn-delete" onClick={() => setDeleteItem(r)}><Trash2 size={14} /></button>
-                    </div>
-                  </td>
+                  {!isReadOnly && (
+                    <td style={{ padding: '10px 14px', textAlign: 'center' }}>
+                      <div style={{ display: 'flex', gap: 8, justifyContent: 'center' }}>
+                        <button className="action-btn-edit" onClick={() => setEditItem({ ...r })}><Pencil size={14} /></button>
+                        <button className="action-btn-delete" onClick={() => setDeleteItem(r)}><Trash2 size={14} /></button>
+                      </div>
+                    </td>
+                  )}
                 </tr>
               ))}
             </tbody>
@@ -424,7 +522,7 @@ function SuppliersTab({ notify }) {
 
 // ─── SCHEDULES TAB ───────────────────────────────────────────────────────────
 function SchedulesTab({ notify }) {
-  const [records, setRecords] = useState(COLLECTION_SCHEDULES.map(s => ({ ...s })));
+  const [records, setRecords] = useState([]);
   const [search, setSearch] = useState('');
   const [showAdd, setShowAdd] = useState(false);
   const [editItem, setEditItem] = useState(null);
@@ -446,26 +544,31 @@ function SchedulesTab({ notify }) {
   const kpiCards = [
     { label: 'Total Schedules', value: records.length, icon: Calendar, color: '#10b981' },
     { label: 'Routes', value: routes.length, icon: ChevronRight, color: '#3b82f6' },
-    { label: 'This Week', value: records.filter(r => { const d = new Date(r.date); const now = new Date('2026-09-21'); return (now - d) / 86400000 < 7; }).length, icon: TrendingUp, color: '#8b5cf6' },
+    { label: 'This Week', value: records.filter(r => { const d = new Date(r.date); const diffDays = (new Date() - d) / 86400000; return Number.isFinite(diffDays) && diffDays >= -7 && diffDays <= 7; }).length, icon: TrendingUp, color: '#8b5cf6' },
     { label: 'Vehicles', value: new Set(records.map(r => r.vehicle_no)).size, icon: Truck, color: '#f59e0b' },
   ];
 
   const handleAdd = async () => {
     const saved = await api.createSchedule(form);
-    const newId = saved?.schedule_id || (Math.max(...records.map(r => r.schedule_id), 0) + 1);
-    setRecords(prev => [...prev, { ...form, schedule_id: newId }]);
+    const newId = saved?.schedule_id || (Math.max(0, ...records.map(r => r.schedule_id || 0)) + 1);
+    setRecords(prev => [{ ...(saved || form), schedule_id: newId }, ...prev]);
     setShowAdd(false); setForm(emptyForm);
-    notify('Schedule added successfully!');
+    notify('Collection schedule saved to database!');
   };
-  const handleEdit = () => {
-    setRecords(prev => prev.map(r => r.schedule_id === editItem.schedule_id ? { ...editItem } : r));
+  const handleEdit = async () => {
+    const saved = await api.updateSchedule(editItem.schedule_id, editItem);
+    if (saved?.__error) { notify(saved.error, 'error'); return; }
+    const updatedRow = saved && !saved.__offline ? saved : editItem;
+    setRecords(prev => prev.map(r => r.schedule_id === editItem.schedule_id ? updatedRow : r));
     setEditItem(null);
-    notify('Schedule updated successfully!');
+    notify('Collection schedule updated in database!');
   };
-  const handleDelete = () => {
+  const handleDelete = async () => {
+    const res = await api.deleteSchedule(deleteItem.schedule_id);
+    if (res?.__error) { notify(res.error, 'error'); setDeleteItem(null); return; }
     setRecords(prev => prev.filter(r => r.schedule_id !== deleteItem.schedule_id));
     setDeleteItem(null);
-    notify('Schedule deleted successfully!');
+    notify('Collection schedule deleted from database!');
   };
 
   return (
@@ -564,7 +667,7 @@ function SchedulesTab({ notify }) {
 
 // ─── DAILY RATES TAB ─────────────────────────────────────────────────────────
 function RatesTab({ notify }) {
-  const [records, setRecords] = useState([...DAILY_LEAF_RATES].sort((a, b) => new Date(b.effective_date) - new Date(a.effective_date)));
+  const [records, setRecords] = useState([]);
   const [showAdd, setShowAdd] = useState(false);
   const [editItem, setEditItem] = useState(null);
   const [deleteItem, setDeleteItem] = useState(null);
@@ -579,32 +682,39 @@ function RatesTab({ notify }) {
   }, []);
 
   const currentRate = records[0];
+  const numericRates = records.map(r => Number(r.rate_per_kg)).filter(Number.isFinite);
   const kpiCards = [
-    { label: 'Current Rate', value: `Rs. ${currentRate?.rate_per_kg ?? '—'}`, icon: DollarSign, color: '#10b981' },
+    { label: 'Current Rate', value: currentRate ? `Rs. ${Number(currentRate.rate_per_kg).toFixed(2)}` : '—', icon: DollarSign, color: '#10b981' },
     { label: 'Total Rate Records', value: records.length, icon: FileText, color: '#3b82f6' },
-    { label: 'Highest Rate', value: `Rs. ${Math.max(...records.map(r => r.rate_per_kg))}`, icon: TrendingUp, color: '#8b5cf6' },
-    { label: 'Lowest Rate', value: `Rs. ${Math.min(...records.map(r => r.rate_per_kg))}`, icon: AlertCircle, color: '#f59e0b' },
+    { label: 'Highest Rate', value: numericRates.length ? `Rs. ${Math.max(...numericRates).toFixed(2)}` : '—', icon: TrendingUp, color: '#8b5cf6' },
+    { label: 'Lowest Rate', value: numericRates.length ? `Rs. ${Math.min(...numericRates).toFixed(2)}` : '—', icon: AlertCircle, color: '#f59e0b' },
   ];
 
   const handleAdd = async () => {
     const rateVal = parseFloat(form.rate_per_kg);
     const saved = await api.createRate({ effective_date: form.effective_date, rate_per_kg: rateVal });
-    const newId = saved?.rate_id || (Math.max(...records.map(r => r.rate_id), 0) + 1);
+    const newId = saved?.rate_id || (Math.max(0, ...records.map(r => r.rate_id || 0)) + 1);
     const newRec = { ...form, rate_id: newId, rate_per_kg: saved?.rate_per_kg ?? rateVal };
     setRecords(prev => [...prev, newRec].sort((a, b) => new Date(b.effective_date) - new Date(a.effective_date)));
     setShowAdd(false); setForm(emptyForm);
-    notify('Daily rate added successfully!');
+    notify('Daily leaf rate saved to database!');
   };
-  const handleEdit = () => {
-    setRecords(prev => prev.map(r => r.rate_id === editItem.rate_id ? { ...editItem, rate_per_kg: parseFloat(editItem.rate_per_kg) } : r)
+  const handleEdit = async () => {
+    const rateVal = parseFloat(editItem.rate_per_kg);
+    const saved = await api.updateRate(editItem.rate_id, { effective_date: editItem.effective_date, rate_per_kg: rateVal });
+    if (saved?.__error) { notify(saved.error, 'error'); return; }
+    const updatedRec = saved && !saved.__offline ? saved : { ...editItem, rate_per_kg: rateVal };
+    setRecords(prev => prev.map(r => r.rate_id === editItem.rate_id ? updatedRec : r)
       .sort((a, b) => new Date(b.effective_date) - new Date(a.effective_date)));
     setEditItem(null);
-    notify('Daily rate updated successfully!');
+    notify('Daily leaf rate updated in database!');
   };
-  const handleDelete = () => {
+  const handleDelete = async () => {
+    const res = await api.deleteRate(deleteItem.rate_id);
+    if (res?.__error) { notify(res.error, 'error'); setDeleteItem(null); return; }
     setRecords(prev => prev.filter(r => r.rate_id !== deleteItem.rate_id));
     setDeleteItem(null);
-    notify('Daily rate deleted successfully!');
+    notify('Daily leaf rate deleted from database!');
   };
 
   return (
@@ -699,19 +809,26 @@ function RatesTab({ notify }) {
 
 // ─── TEA GRADES TAB ──────────────────────────────────────────────────────────
 function GradesTab({ notify }) {
-  const [grades, setGrades] = useState(TEA_GRADES.map(g => ({ ...g })));
-  const [gradingRecs, setGradingRecs] = useState(FINISHED_OUTPUTS.map(o => ({ ...o })));
+  const [grades, setGrades] = useState([]);
+  const [gradingRecs, setGradingRecs] = useState([]);
+  const [batches, setBatches] = useState([]);
   const [subTab, setSubTab] = useState('grades');
   const [showAdd, setShowAdd] = useState(false);
   const [editItem, setEditItem] = useState(null);
   const [deleteItem, setDeleteItem] = useState(null);
   const emptyGradeForm = { grade_name: '', description: '' };
   const [gradeForm, setGradeForm] = useState(emptyGradeForm);
-  const emptyGradingForm = { batch_id: '2', grade_id: '1', quantity: '', unit_cost: '', out_date: '', tax_percentage: '8' };
+  const emptyGradingForm = { batch_id: '1', grade_id: '1', quantity: '', unit_cost: '', out_date: '', tax_percentage: '8' };
   const [gradingForm, setGradingForm] = useState(emptyGradingForm);
 
   useEffect(() => {
     api.getTeaGrades().then(data => { if (data && data.length) setGrades(data); });
+    api.getBatches().then(data => {
+      if (data && data.length) {
+        setBatches(data);
+        setGradingForm(p => ({ ...p, batch_id: String(data[0].batch_id) }));
+      }
+    });
     api.getFinishedOutputs().then(data => {
       if (data && data.length) {
         setGradingRecs(data.map(o => ({
@@ -725,25 +842,32 @@ function GradesTab({ notify }) {
   const kpiCards = [
     { label: 'Tea Grades', value: grades.length, icon: Award, color: '#10b981' },
     { label: 'Grading Records', value: gradingRecs.length, icon: FileText, color: '#3b82f6' },
-    { label: 'Total Qty (kg)', value: gradingRecs.reduce((s, r) => s + (r.quantity || 0), 0), icon: Package, color: '#8b5cf6' },
-    { label: 'Est. Value', value: `Rs. ${(gradingRecs.reduce((s, r) => s + (r.quantity || 0) * (r.unit_cost || 0), 0) / 1000).toFixed(0)}K`, icon: DollarSign, color: '#f59e0b' },
+    { label: 'Total Bags', value: gradingRecs.reduce((s, r) => s + (Number(r.quantity) || 0), 0), icon: Package, color: '#8b5cf6' },
+    { label: 'Est. Value', value: `Rs. ${(gradingRecs.reduce((s, r) => s + (Number(r.quantity_bags ?? r.quantity ?? 1) || 0) * (Number(r.unit_cost) || 0), 0) / 1000).toFixed(0)}K`, icon: DollarSign, color: '#f59e0b' },
   ];
 
-  const handleAddGrade = () => {
-    const newId = Math.max(...grades.map(g => g.grade_id)) + 1;
-    setGrades(prev => [...prev, { ...gradeForm, grade_id: newId }]);
+  const handleAddGrade = async () => {
+    const saved = await api.createTeaGrade({ grade_name: gradeForm.grade_name.trim(), description: gradeForm.description });
+    if (saved?.__error) { notify(saved.error, 'error'); return; }
+    const newId = (!saved?.__offline && saved?.grade_id) ? saved.grade_id : (Math.max(0, ...grades.map(g => g.grade_id || 0)) + 1);
+    setGrades(prev => [...prev, { ...(saved && !saved.__offline ? saved : gradeForm), grade_id: newId }]);
     setShowAdd(false); setGradeForm(emptyGradeForm);
-    notify('Tea grade added!');
+    notify('Tea grade saved to database!');
   };
-  const handleEditGrade = () => {
-    setGrades(prev => prev.map(g => g.grade_id === editItem.grade_id ? { ...editItem } : g));
+  const handleEditGrade = async () => {
+    const saved = await api.updateTeaGrade(editItem.grade_id, { grade_name: editItem.grade_name.trim(), description: editItem.description });
+    if (saved?.__error) { notify(saved.error, 'error'); return; }
+    const updatedRow = saved && !saved.__offline ? saved : editItem;
+    setGrades(prev => prev.map(g => g.grade_id === editItem.grade_id ? updatedRow : g));
     setEditItem(null);
-    notify('Tea grade updated!');
+    notify('Tea grade updated in database!');
   };
-  const handleDeleteGrade = () => {
+  const handleDeleteGrade = async () => {
+    const res = await api.deleteTeaGrade(deleteItem.grade_id);
+    if (res?.__error) { notify(res.error, 'error'); setDeleteItem(null); return; }
     setGrades(prev => prev.filter(g => g.grade_id !== deleteItem.grade_id));
     setDeleteItem(null);
-    notify('Tea grade deleted!');
+    notify('Tea grade deleted from database!');
   };
   const handleAddGrading = async () => {
     const qty = parseFloat(gradingForm.quantity) || 1;
@@ -839,7 +963,7 @@ function GradesTab({ notify }) {
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 14 }}>
               <FormRow label="Batch">
                 <select className="select-field" value={gradingForm.batch_id} onChange={e => setGradingForm(p => ({ ...p, batch_id: e.target.value }))}>
-                  {PRODUCTION_BATCHES.map(b => <option key={b.batch_id} value={b.batch_id}>Batch #{b.batch_id} ({b.prod_date})</option>)}
+                  {batches.map(b => <option key={b.batch_id} value={b.batch_id}>{b.batch_code || `Batch #${b.batch_id}`} ({b.prod_date})</option>)}
                 </select>
               </FormRow>
               <FormRow label="Grade">
@@ -944,108 +1068,277 @@ function GradesTab({ notify }) {
   );
 }
 
-// ─── REPORTS TAB ─────────────────────────────────────────────────────────────
+// ─── REPORTS TAB (LIVE DB DATA) ──────────────────────────────────────────────
 function ReportsTab() {
   const [reportType, setReportType] = useState('collection');
-  const [fromDate, setFromDate] = useState('2026-09-01');
-  const [toDate, setToDate] = useState('2026-09-21');
+  const [fromDate, setFromDate] = useState('2025-01-01');
+  const [toDate, setToDate] = useState('2026-12-31');
   const [report, setReport] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [liveData, setLiveData] = useState({
+    collections: [], batches: [], stageLogs: [], outputs: [],
+    grades: [], payments: [], suppliers: [], invoices: [], employees: [], users: []
+  });
+
+  const loadLiveReportsData = async () => {
+    setLoading(true);
+    const [cols, bats, logs, outs, gds, pays, sups, invs, emps, usrs] = await Promise.all([
+      api.getCollections(),
+      api.getBatches(),
+      api.getStageLogs(),
+      api.getFinishedOutputs(),
+      api.getTeaGrades(),
+      api.getSupplierPayments(),
+      api.getSuppliers(),
+      api.getSalesInvoices(),
+      api.getEmployees(),
+      api.getUsers(),
+    ]);
+    setLiveData({
+      collections: Array.isArray(cols) ? cols : [],
+      batches: Array.isArray(bats) ? bats : [],
+      stageLogs: Array.isArray(logs) ? logs : [],
+      outputs: Array.isArray(outs) ? outs : [],
+      grades: Array.isArray(gds) ? gds : [],
+      payments: Array.isArray(pays) ? pays : [],
+      suppliers: Array.isArray(sups) ? sups : [],
+      invoices: Array.isArray(invs) ? invs : [],
+      employees: Array.isArray(emps) ? emps : [],
+      users: Array.isArray(usrs) ? usrs : [],
+    });
+    setLoading(false);
+  };
+
+  useEffect(() => { loadLiveReportsData(); }, []);
+
+  const inDateRange = (dateStr) => {
+    if (!dateStr) return true;
+    const d = new Date(String(dateStr).slice(0, 10));
+    const from = fromDate ? new Date(fromDate) : null;
+    const to = toDate ? new Date(toDate) : null;
+    if (from && d < from) return false;
+    if (to && d > to) return false;
+    return true;
+  };
 
   const generateReport = () => {
-    const from = new Date(fromDate);
-    const to = new Date(toDate);
+    const period = `${fromDate ? fmtDate(fromDate) : 'Start'} – ${toDate ? fmtDate(toDate) : 'Present'}`;
 
     if (reportType === 'collection') {
-      const rows = TEA_COLLECTIONS.filter(c => {
-        const d = new Date(c.date);
-        return d >= from && d <= to;
-      });
-      const total = rows.reduce((s, r) => s + r.net_weight, 0);
+      const rows = liveData.collections.filter(c => inDateRange(c.date));
+      const totalGross = rows.reduce((s, r) => s + (Number(r.gross_weight) || 0), 0);
+      const totalNet = rows.reduce((s, r) => s + (Number(r.net_weight) || 0), 0);
       setReport({
-        title: 'Tea Collection Summary Report',
-        period: `${fmtDate(fromDate)} – ${fmtDate(toDate)}`,
-        headers: ['Date', 'Supplier ID', 'Gross Weight (kg)', 'Net Weight (kg)', 'Rate ID'],
-        rows: rows.map(r => [fmtDate(r.date), `#${r.supplier_id}`, r.gross_weight, r.net_weight.toFixed(1), `#${r.rate_id}`]),
-        summary: [{ label: 'Total Records', value: rows.length }, { label: 'Total Net Weight', value: `${total.toFixed(1)} kg` }],
+        title: 'Leaf Collection Summary Report (Live DB)',
+        period,
+        headers: ['Slip No', 'Date', 'Supplier', 'Gross (kg)', 'Deductions (kg)', 'Net (kg)', 'Rate (Rs./kg)'],
+        rows: rows.map(r => {
+          const supName = r.supplier_name || liveData.suppliers.find(s => s.supplier_id === r.supplier_id)?.name || `#${r.supplier_id}`;
+          const ded = (Number(r.water_deduction_kg) || 0) + (Number(r.bag_deduction_kg) || 0);
+          return [r.slip_no || `#REC-${r.collection_id}`, fmtDate(r.date), supName, Number(r.gross_weight || 0).toFixed(1), ded.toFixed(1), Number(r.net_weight || 0).toFixed(1), r.rate_per_kg ? `Rs. ${Number(r.rate_per_kg).toFixed(2)}` : `#${r.rate_id}`];
+        }),
+        summary: [
+          { label: 'Total Intakes', value: rows.length },
+          { label: 'Total Gross Leaf', value: `${totalGross.toFixed(1)} kg` },
+          { label: 'Total Net Payable Leaf', value: `${totalNet.toFixed(1)} kg` },
+        ],
       });
     } else if (reportType === 'production') {
-      const rows = PRODUCTION_BATCHES.filter(b => {
-        const d = new Date(b.prod_date);
-        return d >= from && d <= to;
-      });
+      const rows = liveData.batches.filter(b => inDateRange(b.prod_date));
       setReport({
-        title: 'Production Batch Report',
-        period: `${fmtDate(fromDate)} – ${fmtDate(toDate)}`,
-        headers: ['Batch', 'Date', 'Input Qty (kg)', 'Wastage (kg)', 'Status'],
-        rows: rows.map(r => [`#${r.batch_id}`, fmtDate(r.prod_date), r.input_qty, r.wastage_qty, r.batch_status]),
-        summary: [{ label: 'Total Batches', value: rows.length }, { label: 'Total Input', value: `${rows.reduce((s, r) => s + r.input_qty, 0).toLocaleString()} kg` }],
+        title: 'Production Batch Report (Live DB)',
+        period,
+        headers: ['Batch Code', 'Date', 'Input Qty (kg)', 'Wastage (kg)', 'Logged Stages', 'Status'],
+        rows: rows.map(r => [r.batch_code || `#${r.batch_id}`, fmtDate(r.prod_date), Number(r.input_qty || 0).toFixed(1), Number(r.wastage_qty || 0).toFixed(1), r.logged_stages ?? '—', r.batch_status]),
+        summary: [
+          { label: 'Total Batches', value: rows.length },
+          { label: 'Completed', value: rows.filter(r => r.batch_status === 'Completed').length },
+          { label: 'Total Input', value: `${rows.reduce((s, r) => s + (Number(r.input_qty) || 0), 0).toLocaleString()} kg` },
+        ],
       });
-    } else if (reportType === 'withering') {
-      const rows = WITHERING_RECORDS.filter(w => {
-        const d = new Date(w.wither_date);
-        return d >= from && d <= to;
-      });
+    } else if (reportType === 'stages') {
+      const rows = liveData.stageLogs.filter(w => inDateRange(w.start_time || w.wither_date));
       setReport({
-        title: 'Withering Summary Report',
-        period: `${fmtDate(fromDate)} – ${fmtDate(toDate)}`,
-        headers: ['Wither ID', 'Batch', 'Date', 'Trough', 'Green Leaf (kg)', 'Withered (kg)', 'Moisture Loss %', 'Status'],
-        rows: rows.map(r => [`#${r.wither_id}`, `#${r.batch_id}`, fmtDate(r.wither_date), r.trough_no, r.green_leaf_qty, r.withered_leaf_qty, `${r.moisture_loss_pct}%`, r.status]),
-        summary: [{ label: 'Total Records', value: rows.length }, { label: 'Total Green Leaf', value: `${rows.reduce((s, r) => s + r.green_leaf_qty, 0).toLocaleString()} kg` }],
+        title: 'Stage Processing & Yield Report (Live DB)',
+        period,
+        headers: ['Log ID', 'Batch', 'Stage', 'Machine', 'Input (kg)', 'Output (kg)', 'Loss (kg)', 'Temp (°C)'],
+        rows: rows.map(r => [
+          `#${r.stage_log_id || r.wither_id}`,
+          r.batch_code || `#${r.batch_id}`,
+          r.stage_name || `Stage ${r.stage_id}`,
+          r.machine_no || r.trough_no || '—',
+          Number(r.input_weight || r.green_leaf_qty || 0).toFixed(1),
+          Number(r.output_weight || r.withered_leaf_qty || 0).toFixed(1),
+          Number(r.weight_loss || 0).toFixed(1),
+          r.temperature_celsius ?? r.temperature ?? '—',
+        ]),
+        summary: [
+          { label: 'Total Stage Logs', value: rows.length },
+          { label: 'Total Input', value: `${rows.reduce((s, r) => s + (Number(r.input_weight) || 0), 0).toFixed(1)} kg` },
+          { label: 'Total Weight Loss', value: `${rows.reduce((s, r) => s + (Number(r.weight_loss) || 0), 0).toFixed(1)} kg` },
+        ],
       });
-    } else if (reportType === 'payment') {
-      const rows = FINISHED_OUTPUTS;
-      const totalValue = rows.reduce((s, r) => s + r.quantity * r.unit_cost, 0);
-      const grades = TEA_GRADES;
+    } else if (reportType === 'grading') {
+      const rows = liveData.outputs.filter(o => inDateRange(o.out_date));
+      const totalKg = rows.reduce((s, r) => s + (Number(r.net_weight_kg) || (Number(r.quantity_bags || r.quantity || 0) * 50)), 0);
+      const totalValue = rows.reduce((s, r) => s + ((Number(r.quantity_bags ?? r.quantity ?? 1) || 0) * (Number(r.unit_cost) || 0)), 0);
       setReport({
-        title: 'Tea Output & Value Report',
-        period: `${fmtDate(fromDate)} – ${fmtDate(toDate)}`,
-        headers: ['Output ID', 'Batch', 'Grade', 'Qty (kg)', 'Unit Cost', 'Total Value', 'Tax %'],
-        rows: rows.map(r => [`#${r.output_id}`, `#${r.batch_id}`, grades.find(g => g.grade_id === r.grade_id)?.grade_name ?? r.grade_id, r.quantity, `Rs. ${r.unit_cost.toLocaleString()}`, fmtCur(r.quantity * r.unit_cost), `${r.tax_percentage}%`]),
-        summary: [{ label: 'Total Records', value: rows.length }, { label: 'Total Value', value: fmtCur(totalValue) }],
+        title: 'Grading Outputs & Inventory Report (Live DB)',
+        period,
+        headers: ['Lot Number', 'Batch', 'Grade', 'Bags', 'Net Weight (kg)', 'Unit Cost / Bag', 'Total Value', 'Out Date'],
+        rows: rows.map(r => {
+          const gName = r.grade_name || liveData.grades.find(g => g.grade_id === r.grade_id)?.grade_name || r.grade_id;
+          const bags = Number(r.quantity_bags ?? r.quantity ?? 1);
+          const wt = Number(r.net_weight_kg ?? (bags * 50) ?? 0);
+          return [r.lot_number || `#OUT-${r.output_id}`, r.batch_code || `#${r.batch_id}`, gName, bags, `${wt.toFixed(1)} kg`, `Rs. ${Number(r.unit_cost || 0).toLocaleString()}`, fmtCur(bags * Number(r.unit_cost || 0)), fmtDate(r.out_date)];
+        }),
+        summary: [
+          { label: 'Total Graded Lots', value: rows.length },
+          { label: 'Total Finished Stock', value: `${totalKg.toFixed(1)} kg` },
+          { label: 'Inventory Valuation', value: fmtCur(totalValue) },
+        ],
+      });
+    } else if (reportType === 'finance') {
+      const pays = liveData.payments.filter(p => inDateRange(p.pay_date));
+      const invs = liveData.invoices.filter(i => inDateRange(i.invoice_date));
+      const totalPayout = pays.reduce((s, p) => s + (Number(p.net_payable ?? p.amount) || 0), 0);
+      const totalSales = invs.reduce((s, i) => s + (Number(i.total_amount) || 0), 0);
+      setReport({
+        title: 'Financial Payouts & Sales Report (Live DB)',
+        period,
+        headers: ['Type', 'Reference No', 'Party', 'Date / Month', 'Weight (kg)', 'Net Amount (LKR)', 'Status'],
+        rows: [
+          ...pays.map(p => ['Supplier Payout', p.invoice_no || `#PAY-${p.payment_id}`, p.supplier_name || `Supplier #${p.supplier_id}`, p.pay_date || p.billing_month, Number(p.total_leaf_kg || 0).toFixed(1), fmtCur(p.net_payable ?? p.amount ?? 0), p.payment_status]),
+          ...invs.map(i => ['Commercial Sale', i.invoice_no || `#SINV-${i.invoice_id}`, i.buyer_name, fmtDate(i.invoice_date), Number(i.total_weight_kg || 0).toFixed(1), fmtCur(i.total_amount || 0), i.payment_status]),
+        ],
+        summary: [
+          { label: 'Supplier Payouts', value: fmtCur(totalPayout) },
+          { label: 'Commercial Sales', value: fmtCur(totalSales) },
+          { label: 'Pending Settlements', value: pays.filter(p => p.payment_status === 'Pending').length + invs.filter(i => i.payment_status === 'Pending').length },
+        ],
+      });
+    } else if (reportType === 'anomalies') {
+      const anomalies = [];
+      liveData.collections.forEach(c => {
+        const ded = (Number(c.water_deduction_kg) || 0) + (Number(c.bag_deduction_kg) || 0);
+        if (Number(c.net_weight) <= 0 || ded > Number(c.gross_weight) * 0.35) {
+          anomalies.push(['High Deduction / Net Anomaly', c.slip_no || `#REC-${c.collection_id}`, `Gross ${c.gross_weight}kg, Net ${c.net_weight}kg (>35% deduction)`, 'Review Collection']);
+        }
+      });
+      liveData.batches.forEach(b => {
+        if (Number(b.input_qty) > 0 && (Number(b.wastage_qty) / Number(b.input_qty)) > 0.15) {
+          anomalies.push(['Excess Batch Wastage', b.batch_code || `#${b.batch_id}`, `Wastage ${b.wastage_qty}kg exceeds 15% of ${b.input_qty}kg`, 'Inspect Production']);
+        }
+      });
+      liveData.grades.forEach(g => {
+        if (Number(g.total_weight_kg) < 100) {
+          anomalies.push(['Low Grade Stock Alert', g.grade_name, `Only ${Number(g.total_weight_kg || 0).toFixed(1)} kg in warehouse`, 'Schedule Grading']);
+        }
+      });
+      liveData.payments.filter(p => p.payment_status === 'Pending').forEach(p => {
+        anomalies.push(['Pending Supplier Payout', p.invoice_no || `#PAY-${p.payment_id}`, `${p.supplier_name || `Supplier #${p.supplier_id}`} — ${fmtCur(p.net_payable ?? p.amount ?? 0)}`, 'Process Settlement']);
+      });
+      liveData.users.filter(u => (u.status || 'Active') !== 'Active').forEach(u => {
+        anomalies.push(['Inactive / Suspended User', u.username, `${u.role} account currently disabled`, 'Verify Access']);
+      });
+
+      setReport({
+        title: 'Overall Platform Statistics & Data Anomalies Audit',
+        period: `Live Snapshot (${new Date().toLocaleDateString('en-GB')})`,
+        headers: ['Category', 'Reference', 'Observed Detail', 'Recommended Action'],
+        rows: anomalies.length ? anomalies : [['System Healthy', 'All Modules', 'Zero data anomalies detected across collections, batches, stock, or payouts.', 'No Action Required']],
+        summary: [
+          { label: 'Active Users / Staff', value: `${liveData.users.length} / ${liveData.employees.length}` },
+          { label: 'Suppliers / Collections', value: `${liveData.suppliers.length} / ${liveData.collections.length}` },
+          { label: 'Batches / Graded Lots', value: `${liveData.batches.length} / ${liveData.outputs.length}` },
+          { label: 'Flagged Anomalies', value: anomalies.length },
+        ],
       });
     }
   };
 
   const handlePrint = () => window.print();
 
+  const handleExportCSV = () => {
+    if (!report) return;
+    const escapeCell = (val) => `"${String(val ?? '').replace(/"/g, '""')}"`;
+    const csvLines = [
+      report.headers.map(escapeCell).join(','),
+      ...report.rows.map(row => row.map(escapeCell).join(','))
+    ].join('\n');
+    const blob = new Blob([csvLines], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${reportType}_report_${new Date().toISOString().slice(0, 10)}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
   return (
     <div>
-      <div className="content-card" style={{ marginBottom: 24 }}>
-        <h4 style={{ color: '#10b981', fontWeight: 700, marginBottom: 16 }}>Generate System Report</h4>
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr auto', gap: 14, alignItems: 'flex-end' }}>
+      {/* Platform Overview Live Strip */}
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4,1fr)', gap: 16, marginBottom: 20 }}>
+        {[
+          { label: 'DB Leaf Collections', value: liveData.collections.length, icon: FileText, color: '#10b981' },
+          { label: 'Production Batches', value: liveData.batches.length, icon: Package, color: '#3b82f6' },
+          { label: 'Graded Lots', value: liveData.outputs.length, icon: Award, color: '#8b5cf6' },
+          { label: 'Payments & Invoices', value: liveData.payments.length + liveData.invoices.length, icon: DollarSign, color: '#f59e0b' },
+        ].map(c => (
+          <div key={c.label} className="metric-card" style={{ borderTop: `3px solid ${c.color}` }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <div>
+                <div style={{ fontSize: 22, fontWeight: 800, color: c.color }}>{loading ? '…' : c.value}</div>
+                <div style={{ fontSize: 12, color: 'var(--text-secondary)', marginTop: 2 }}>{c.label}</div>
+              </div>
+              <c.icon size={26} color={c.color} opacity={0.7} />
+            </div>
+          </div>
+        ))}
+      </div>
+
+      <div className="content-card no-print" style={{ marginBottom: 24 }}>
+        <h4 style={{ color: '#10b981', fontWeight: 700, marginBottom: 16 }}>Generate System &amp; Anomaly Reports (Live MySQL Data)</h4>
+        <div style={{ display: 'grid', gridTemplateColumns: '1.3fr 1fr 1fr auto', gap: 14, alignItems: 'flex-end' }}>
           <FormRow label="Report Type">
             <select className="select-field" value={reportType} onChange={e => { setReportType(e.target.value); setReport(null); }}>
               <option value="collection">Tea Collection Summary</option>
               <option value="production">Production Batch Report</option>
-              <option value="withering">Withering Summary</option>
-              <option value="payment">Tea Output & Value</option>
+              <option value="stages">Stage Processing &amp; Yield Report</option>
+              <option value="grading">Grading Outputs &amp; Inventory</option>
+              <option value="finance">Financial Payouts &amp; Sales Report</option>
+              <option value="anomalies">Platform Stats &amp; Data Anomalies Audit</option>
             </select>
           </FormRow>
           <FormRow label="From Date"><input className="input-field" type="date" value={fromDate} onChange={e => setFromDate(e.target.value)} /></FormRow>
           <FormRow label="To Date"><input className="input-field" type="date" value={toDate} onChange={e => setToDate(e.target.value)} /></FormRow>
-          <div style={{ paddingBottom: 0 }}>
-            <button className="btn-primary" onClick={generateReport} style={{ width: '100%' }}>
-              <FileText size={15} /> Generate
+          <div style={{ display: 'flex', gap: 8, marginBottom: 14 }}>
+            <button className="btn-primary" onClick={generateReport} disabled={loading}>
+              <FileText size={15} /> {loading ? 'Loading…' : 'Generate'}
             </button>
+            <button className="btn-secondary" onClick={loadLiveReportsData} title="Refresh live database records">Refresh</button>
           </div>
         </div>
       </div>
 
       {report && (
         <div className="content-card" id="report-preview">
-          {/* Report Header */}
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 24 }}>
             <div>
               <h3 style={{ color: '#10b981', fontWeight: 800, fontSize: 18, margin: 0 }}>{report.title}</h3>
               <p style={{ color: 'var(--text-secondary)', fontSize: 13, marginTop: 4 }}>Period: {report.period}</p>
               <p style={{ color: 'var(--text-secondary)', fontSize: 12, marginTop: 2 }}>Generated: {new Date().toLocaleString('en-GB')}</p>
             </div>
-            <button className="btn-secondary" onClick={handlePrint}>
-              <Printer size={15} /> Print Report
-            </button>
+            <div style={{ display: 'flex', gap: 8 }} className="no-print">
+              <button className="btn-secondary" onClick={handlePrint}>
+                <Printer size={15} /> Print Report
+              </button>
+              <button className="btn-primary" onClick={handleExportCSV}>
+                <Download size={15} /> Export CSV
+              </button>
+            </div>
           </div>
 
-          {/* Summary Cards */}
           <div style={{ display: 'flex', gap: 16, marginBottom: 20, flexWrap: 'wrap' }}>
             {report.summary.map(s => (
               <div key={s.label} style={{ background: 'var(--table-header-bg)', border: '1px solid var(--border-color)', borderRadius: 8, padding: '12px 20px', minWidth: 160 }}>
@@ -1055,7 +1348,6 @@ function ReportsTab() {
             ))}
           </div>
 
-          {/* Table */}
           <div style={{ overflowX: 'auto' }}>
             <table style={{ width: '100%', borderCollapse: 'collapse' }}>
               <thead>
@@ -1066,7 +1358,13 @@ function ReportsTab() {
                 </tr>
               </thead>
               <tbody>
-                {report.rows.map((row, i) => (
+                {report.rows.length === 0 ? (
+                  <tr>
+                    <td colSpan={report.headers.length} style={{ padding: 24, textAlign: 'center', color: 'var(--text-secondary)' }}>
+                      No records found for the selected date range.
+                    </td>
+                  </tr>
+                ) : report.rows.map((row, i) => (
                   <tr key={i} style={{ borderBottom: '1px solid var(--border-color)', background: i % 2 === 0 ? 'var(--table-row-even)' : 'transparent' }}>
                     {row.map((cell, j) => (
                       <td key={j} style={{ padding: '9px 14px', fontSize: 13, color: j === 0 ? 'var(--text-secondary)' : 'var(--text-primary)' }}>{cell}</td>
@@ -1096,31 +1394,43 @@ const SAMPLE_EMPLOYEES = [
 ];
 
 function EmployeesTab({ notify }) {
+  const [subTab, setSubTab] = useState('directory');
   const [records, setRecords] = useState([]);
+  const [attendance, setAttendance] = useState([]);
   const [search, setSearch]   = useState('');
   const [deptFilter, setDeptFilter] = useState('All');
   const [showAdd, setShowAdd] = useState(false);
+  const [showAddAtt, setShowAddAtt] = useState(false);
   const [editItem, setEditItem] = useState(null);
   const [deleteItem, setDeleteItem] = useState(null);
   const emptyForm = { emp_id: '', name: '', designation: DESIGNATIONS[0], department: DEPARTMENTS[0], phone: '', email: '', status: 'Active', joined: '' };
   const [form, setForm] = useState(emptyForm);
+  const [attForm, setAttForm] = useState({ employee_id: '', date: new Date().toISOString().slice(0, 10), work_hours: '8.0', status: 'Present' });
 
-  useEffect(() => {
+  const loadEmployeesData = () => {
     api.getEmployees().then(data => {
-      if (data) {
+      if (Array.isArray(data)) {
         setRecords(data.map(e => ({
           employee_id: e.employee_id,
           emp_id: `E${String(e.employee_id).padStart(3, '0')}`,
           name: e.name,
-          designation: e.role || 'Factory Staff',
+          designation: e.role || 'Unassigned',
           department: e.role?.includes('Finance') ? 'Finance' : e.role?.includes('Collect') ? 'Collection' : e.role?.includes('Grad') ? 'Quality Control' : 'Factory',
           phone: e.phone || '',
           email: e.email || '',
           status: e.status || 'Active',
           joined: e.join_date || ''
         })));
+        if (data.length) setAttForm(p => ({ ...p, employee_id: p.employee_id || String(data[0].employee_id) }));
       }
     });
+    api.getAttendance().then(data => { if (Array.isArray(data)) setAttendance(data); });
+  };
+
+  useEffect(() => {
+    loadEmployeesData();
+    window.addEventListener('teasync:data-changed', loadEmployeesData);
+    return () => window.removeEventListener('teasync:data-changed', loadEmployeesData);
   }, []);
 
   const filtered = records.filter(r => {
@@ -1139,29 +1449,138 @@ function EmployeesTab({ notify }) {
   ];
 
   const handleAdd = async () => {
-    const saved = await api.createEmployee({ name: form.name, phone: form.phone, status: form.status, join_date: form.joined || new Date().toISOString().slice(0, 10) });
-    const empId = saved?.employee_id;
-    setRecords(prev => [...prev, { ...form, employee_id: empId, emp_id: form.emp_id || (empId ? `E${String(empId).padStart(3, '0')}` : `E${String(prev.length + 1).padStart(3, '0')}`) }]);
+    const saved = await api.createEmployee({
+      name: form.name,
+      phone: form.phone,
+      email: form.email?.trim() || null,
+      status: form.status,
+      join_date: form.joined || new Date().toISOString().slice(0, 10)
+    });
+    if (!saved || saved.__error) {
+      notify(saved?.error || 'Failed to add employee to database.', 'error');
+      return;
+    }
     setShowAdd(false); setForm(emptyForm);
-    notify('Employee added successfully!');
+    loadEmployeesData();
+    notify(`Employee added & linked user "${saved.username || ''}" created in database!`);
   };
   const handleEdit = async () => {
     if (editItem.employee_id) {
-      await api.updateEmployee(editItem.employee_id, { name: editItem.name, phone: editItem.phone, status: editItem.status });
+      const saved = await api.updateEmployee(editItem.employee_id, {
+        name: editItem.name,
+        phone: editItem.phone,
+        email: editItem.email?.trim() || null,
+        status: editItem.status
+      });
+      if (!saved || saved.__error) {
+        notify(saved?.error || 'Failed to update employee.', 'error');
+        return;
+      }
     }
-    setRecords(prev => prev.map(r => r.emp_id === editItem.emp_id ? { ...editItem } : r));
-    setEditItem(null); notify('Employee updated!');
+    setEditItem(null);
+    loadEmployeesData();
+    notify('Employee updated in database!');
   };
   const handleDelete = async () => {
     if (deleteItem.employee_id) {
-      await api.deleteEmployee(deleteItem.employee_id);
+      const res = await api.deleteEmployee(deleteItem.employee_id);
+      if (!res || res.__error) {
+        notify(res?.error || 'Failed to delete employee.', 'error');
+        setDeleteItem(null);
+        return;
+      }
     }
-    setRecords(prev => prev.filter(r => r.emp_id !== deleteItem.emp_id));
-    setDeleteItem(null); notify('Employee removed.');
+    setDeleteItem(null);
+    loadEmployeesData();
+    notify('Employee removed from database.');
+  };
+
+  const handleMarkAttendance = async () => {
+    const saved = await api.markAttendance({
+      employee_id: Number(attForm.employee_id),
+      date: attForm.date,
+      work_hours: parseFloat(attForm.work_hours) || 8.0,
+      status: attForm.status
+    });
+    if (saved) {
+      setAttendance(prev => [saved, ...prev]);
+    }
+    setShowAddAtt(false);
+    notify('Attendance recorded in database!');
   };
 
   return (
     <div>
+      {/* Sub-tabs for Employee Directory & Attendance Records */}
+      <div style={{ display: 'flex', gap: 8, marginBottom: 20 }}>
+        {[
+          { key: 'directory', label: 'Employee Directory' },
+          { key: 'attendance', label: `Shift Attendance (${attendance.length})` },
+        ].map(t => (
+          <button key={t.key} className={`tab-nav-btn ${subTab === t.key ? 'active' : ''}`} onClick={() => setSubTab(t.key)}>{t.label}</button>
+        ))}
+      </div>
+
+      {subTab === 'attendance' ? (
+        <div>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
+            <h4 style={{ margin: 0, color: 'var(--text-primary)', fontWeight: 700 }}>Factory Shift Attendance Ledger</h4>
+            <button className="btn-primary" onClick={() => setShowAddAtt(true)} disabled={!records.length}>
+              <Plus size={15} /> Mark Attendance
+            </button>
+          </div>
+          <div className="content-card" style={{ padding: 0, overflow: 'hidden' }}>
+            <div style={{ overflowX: 'auto' }}>
+              <table style={{ width: '100%', borderCollapse: 'collapse' }}>
+                <thead>
+                  <tr style={{ background: 'var(--table-header-bg)', borderBottom: '2px solid var(--border-color)' }}>
+                    {['ID', 'Employee', 'Date', 'Work Hours', 'Status'].map(h => (
+                      <th key={h} style={{ padding: '12px 16px', textAlign: 'left', fontSize: 12, fontWeight: 700, color: 'var(--text-secondary)', textTransform: 'uppercase' }}>{h}</th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {attendance.length === 0 ? (
+                    <tr><td colSpan={5} style={{ padding: 24, textAlign: 'center', color: 'var(--text-secondary)' }}>No attendance records yet. Click Mark Attendance to log a shift.</td></tr>
+                  ) : attendance.map((a, i) => (
+                    <tr key={a.attendance_id || i} style={{ borderBottom: '1px solid var(--border-color)', background: i % 2 === 0 ? 'var(--table-row-even)' : 'transparent' }}>
+                      <td style={{ padding: '10px 16px', fontSize: 13, color: 'var(--text-secondary)' }}>#{a.attendance_id}</td>
+                      <td style={{ padding: '10px 16px', fontSize: 13, fontWeight: 600, color: 'var(--text-primary)' }}>{a.employee_name || `Employee #${a.employee_id}`}</td>
+                      <td style={{ padding: '10px 16px', fontSize: 13, color: 'var(--text-secondary)' }}>{fmtDate(a.date)}</td>
+                      <td style={{ padding: '10px 16px', fontSize: 13, color: 'var(--text-primary)' }}>{Number(a.work_hours || 8).toFixed(1)} hrs</td>
+                      <td style={{ padding: '10px 16px' }}>
+                        <span className={a.status === 'Present' ? 'status-badge-completed' : 'status-badge-pending'}>{a.status}</span>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          {showAddAtt && (
+            <Modal title="Mark Employee Shift Attendance" onClose={() => setShowAddAtt(false)}>
+              <FormRow label="Employee">
+                <select className="select-field" value={attForm.employee_id} onChange={e => setAttForm(p => ({ ...p, employee_id: e.target.value }))}>
+                  {records.map(emp => <option key={emp.employee_id} value={emp.employee_id}>{emp.name} ({emp.emp_id})</option>)}
+                </select>
+              </FormRow>
+              <FormRow label="Shift Date"><input className="input-field" type="date" value={attForm.date} onChange={e => setAttForm(p => ({ ...p, date: e.target.value }))} /></FormRow>
+              <FormRow label="Work Hours"><input className="input-field" type="number" step="0.5" value={attForm.work_hours} onChange={e => setAttForm(p => ({ ...p, work_hours: e.target.value }))} /></FormRow>
+              <FormRow label="Status">
+                <select className="select-field" value={attForm.status} onChange={e => setAttForm(p => ({ ...p, status: e.target.value }))}>
+                  <option>Present</option><option>Absent</option><option>Leave</option>
+                </select>
+              </FormRow>
+              <div style={{ display: 'flex', gap: 10, justifyContent: 'flex-end', marginTop: 16 }}>
+                <button className="btn-secondary" onClick={() => setShowAddAtt(false)}>Cancel</button>
+                <button className="btn-primary" onClick={handleMarkAttendance} disabled={!attForm.employee_id}>Save Attendance</button>
+              </div>
+            </Modal>
+          )}
+        </div>
+      ) : (
+        <>
       {/* KPI Cards */}
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4,1fr)', gap: 16, marginBottom: 24 }}>
         {stats.map(c => (
@@ -1306,13 +1725,15 @@ function EmployeesTab({ notify }) {
           </div>
         </Modal>
       )}
+        </>
+      )}
     </div>
   );
 }
 
 // ─── SETTINGS TAB ─────────────────────────────────────────────────────────────
 function SettingsTab({ notify }) {
-  const [settings, setSettings] = useState({
+  const defaultSettings = {
     factoryName: 'TeaSyncPro Ceylon Tea Factory',
     factoryCode: 'TSP-CLN-001',
     location: 'Kandy District, Central Province, Sri Lanka',
@@ -1329,9 +1750,20 @@ function SettingsTab({ notify }) {
     lowStockThreshold: 100,
     sessionTimeout: 30,
     maxLoginAttempts: 5,
+  };
+  const [settings, setSettings] = useState(() => {
+    try {
+      const saved = window.localStorage.getItem('teasync_admin_settings');
+      return saved ? { ...defaultSettings, ...JSON.parse(saved) } : defaultSettings;
+    } catch {
+      return defaultSettings;
+    }
   });
 
   const handleSave = (section) => {
+    try {
+      window.localStorage.setItem('teasync_admin_settings', JSON.stringify(settings));
+    } catch { /* ignore storage quota */ }
     notify(`${section} settings saved successfully!`);
   };
 
@@ -1456,19 +1888,45 @@ function SettingsTab({ notify }) {
 }
 
 // ─── MAIN ADMIN PAGE ─────────────────────────────────────────────────────────
-export default function AdminPage({ user, initialTab = 'users', onNavigate }) {
-  const [activeTab, setActiveTab] = useState(initialTab || 'users');
-  const [notification, setNotification] = useState('');
+const SECTION_META = {
+  users:     { title: 'Users & Role Assignment',          subtitle: 'Create, update, enable/disable accounts and assign 12 RBAC roles' },
+  suppliers: { title: 'Supplier Directory',               subtitle: 'View supplier types and manage smallholder & commercial suppliers' },
+  employees: { title: 'Employees & Shift Attendance',     subtitle: 'Manage factory employee directory and shift attendance ledger' },
+  schedules: { title: 'Collection Schedules',             subtitle: 'Configure daily green leaf collection routes and assigned vehicles' },
+  rates:     { title: 'Daily Leaf Buying Rates',          subtitle: 'Manage green leaf price revisions (LKR/kg) across dates' },
+  grades:    { title: 'Tea Grades Management',            subtitle: 'Configure commercial tea grades and review graded lot outputs' },
+  reports:   { title: 'System Reports & Anomalies Audit', subtitle: 'Generate live MySQL reports, platform statistics & data anomaly checks' },
+  settings:  { title: 'System Settings',                  subtitle: 'Configure factory preferences, alerts and security policies' },
+};
+
+export default function AdminPage({ user, initialTab = 'users', singleSection = false, onNavigate }) {
+  const [activeTab, setActiveTab] = useState(() => {
+    if (singleSection) return initialTab || 'users';
+    if (initialTab && initialTab !== 'users') return initialTab;
+    try {
+      return window.sessionStorage.getItem('teasync_admin_tab') || initialTab || 'users';
+    } catch {
+      return initialTab || 'users';
+    }
+  });
+  const [notification, setNotification] = useState(null);
 
   React.useEffect(() => {
-    if (initialTab) {
+    if (singleSection && initialTab) {
+      setActiveTab(initialTab);
+    } else if (initialTab && initialTab !== 'users') {
       setActiveTab(initialTab);
     }
-  }, [initialTab]);
+  }, [initialTab, singleSection]);
 
-  const notify = (msg) => {
-    setNotification(msg);
-    setTimeout(() => setNotification(''), 4000);
+  const selectTab = (key) => {
+    setActiveTab(key);
+    try { window.sessionStorage.setItem('teasync_admin_tab', key); } catch { /* ignore */ }
+  };
+
+  const notify = (msg, type = 'success') => {
+    setNotification({ msg, type });
+    setTimeout(() => setNotification(null), 4500);
   };
 
   const tabs = [
@@ -1482,53 +1940,62 @@ export default function AdminPage({ user, initialTab = 'users', onNavigate }) {
     { key: 'settings',  label: 'Settings',            icon: Settings },
   ];
 
+  const activeMeta = SECTION_META[activeTab] || { title: 'Administration Panel', subtitle: 'Manage users, suppliers, schedules, rates, grades & reports' };
+  const ActiveIcon = tabs.find(t => t.key === activeTab)?.icon || ShieldCheck;
+
   return (
     <div style={{ padding: '24px 28px' }}>
-      <Notification msg={notification} onClose={() => setNotification('')} />
+      <Notification notice={notification} onClose={() => setNotification(null)} />
 
       {/* Page Header */}
-      <div style={{ marginBottom: 28 }}>
+      <div style={{ marginBottom: singleSection ? 22 : 28 }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 6 }}>
           <div style={{ background: 'linear-gradient(135deg,#10b981,#059669)', borderRadius: 10, padding: '8px 10px', display: 'flex' }}>
-            <ShieldCheck size={22} color="white" />
+            <ActiveIcon size={22} color="white" />
           </div>
           <div>
-            <h1 style={{ fontSize: 22, fontWeight: 800, color: 'var(--text-primary)', margin: 0 }}>Administration Panel</h1>
-            <p style={{ fontSize: 13, color: 'var(--text-secondary)', margin: 0 }}>Manage users, suppliers, schedules, rates, grades & reports</p>
+            <h1 style={{ fontSize: 22, fontWeight: 800, color: 'var(--text-primary)', margin: 0 }}>
+              {singleSection ? activeMeta.title : 'Administration Panel'}
+            </h1>
+            <p style={{ fontSize: 13, color: 'var(--text-secondary)', margin: 0 }}>
+              {singleSection ? activeMeta.subtitle : 'Manage users, suppliers, schedules, rates, grades & reports'}
+            </p>
           </div>
         </div>
       </div>
 
-      {/* Tab Navigation */}
-      <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', borderBottom: '2px solid var(--border-color)', paddingBottom: 0, marginBottom: 28 }}>
-        {tabs.map(t => (
-          <button
-            key={t.key}
-            onClick={() => setActiveTab(t.key)}
-            style={{
-              display: 'flex', alignItems: 'center', gap: 7,
-              padding: '10px 18px',
-              background: activeTab === t.key ? '#10b981' : 'transparent',
-              color: activeTab === t.key ? '#fff' : 'var(--text-secondary)',
-              border: 'none',
-              borderBottom: activeTab === t.key ? '2px solid #10b981' : '2px solid transparent',
-              borderRadius: '8px 8px 0 0',
-              cursor: 'pointer',
-              fontSize: 13,
-              fontWeight: activeTab === t.key ? 700 : 500,
-              transition: 'all 0.2s',
-              marginBottom: -2,
-            }}
-          >
-            <t.icon size={15} />
-            {t.label}
-          </button>
-        ))}
-      </div>
+      {/* Tab Navigation (shown only when not opened in direct sidebar singleSection mode) */}
+      {!singleSection && (
+        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', borderBottom: '2px solid var(--border-color)', paddingBottom: 0, marginBottom: 28 }}>
+          {tabs.map(t => (
+            <button
+              key={t.key}
+              onClick={() => selectTab(t.key)}
+              style={{
+                display: 'flex', alignItems: 'center', gap: 7,
+                padding: '10px 18px',
+                background: activeTab === t.key ? '#10b981' : 'transparent',
+                color: activeTab === t.key ? '#fff' : 'var(--text-secondary)',
+                border: 'none',
+                borderBottom: activeTab === t.key ? '2px solid #10b981' : '2px solid transparent',
+                borderRadius: '8px 8px 0 0',
+                cursor: 'pointer',
+                fontSize: 13,
+                fontWeight: activeTab === t.key ? 700 : 500,
+                transition: 'all 0.2s',
+                marginBottom: -2,
+              }}
+            >
+              <t.icon size={15} />
+              {t.label}
+            </button>
+          ))}
+        </div>
+      )}
 
       {/* Tab Content */}
       {activeTab === 'users'     && <UsersTab notify={notify} />}
-      {activeTab === 'suppliers' && <SuppliersTab notify={notify} />}
+      {activeTab === 'suppliers' && <SuppliersTab notify={notify} isReadOnly={[ROLES.FINANCE_OFFICER, ROLES.COLLECTION_OFFICER].includes(user?.role)} />}
       {activeTab === 'employees' && <EmployeesTab notify={notify} />}
       {activeTab === 'schedules' && <SchedulesTab notify={notify} />}
       {activeTab === 'rates'     && <RatesTab notify={notify} />}
