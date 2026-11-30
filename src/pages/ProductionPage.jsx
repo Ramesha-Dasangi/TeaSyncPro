@@ -9,23 +9,41 @@ import api from '../services/api';
 export default function ProductionPage() {
   const [batches, setBatches] = useState(PRODUCTION_BATCHES);
   const [selectedBatch, setSelectedBatch] = useState(PRODUCTION_BATCHES[0]);
+  const [allStageLogs, setAllStageLogs] = useState(PRODUCTION_STAGE_LOGS);
+  const [stages, setStages] = useState(PRODUCTION_STAGES);
 
-  // Load real production batches from database on mount
+  // Load real production batches, stages, and stage logs from database on mount
   useEffect(() => {
     let active = true;
-    async function loadBatches() {
+    async function loadProductionData() {
       try {
-        const dbBatches = await api.getBatches();
-        if (active && dbBatches && dbBatches.length > 0) {
+        const [dbBatches, dbLogs, dbStages] = await Promise.all([
+          api.getBatches(),
+          api.getStageLogs(),
+          api.getProductionStages()
+        ]);
+        if (!active) return;
+        if (dbBatches && dbBatches.length > 0) {
           setBatches(dbBatches);
-          setSelectedBatch(dbBatches[0]);
+          setSelectedBatch(prev => dbBatches.find(b => b.batch_id === prev?.batch_id) || dbBatches[0]);
+        }
+        if (dbLogs && dbLogs.length > 0) {
+          setAllStageLogs(dbLogs);
+        }
+        if (dbStages && dbStages.length > 0) {
+          setStages(dbStages);
         }
       } catch (err) {
         console.warn('API batches fallback to local:', err);
       }
     }
-    loadBatches();
-    return () => { active = false; };
+    loadProductionData();
+    const onChanged = () => loadProductionData();
+    window.addEventListener('teasync:data-changed', onChanged);
+    return () => {
+      active = false;
+      window.removeEventListener('teasync:data-changed', onChanged);
+    };
   }, []);
 
   // Modal states
@@ -46,7 +64,7 @@ export default function ProductionPage() {
     batch_status: 'In Progress'
   });
 
-  const stageLogs = PRODUCTION_STAGE_LOGS.filter(log => log.batch_id === selectedBatch.batch_id);
+  const stageLogs = allStageLogs.filter(log => log.batch_id === selectedBatch?.batch_id);
 
   const machines = [
     { id: 'WM-01', name: 'Withering Trough 1', stage: 'Withering', status: 'Running', temp: '26°C', humidity: '64%' },
@@ -261,7 +279,7 @@ export default function ProductionPage() {
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-5 gap-4">
-          {PRODUCTION_STAGES.map((stage, idx) => {
+          {stages.map((stage, idx) => {
             const log = stageLogs.find(l => l.stage_id === stage.stage_id);
             const isCompleted = log && log.output_weight > 0;
             const isInProgress = !isCompleted && idx === stageLogs.length;

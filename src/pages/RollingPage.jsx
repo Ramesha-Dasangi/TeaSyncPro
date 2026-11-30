@@ -8,17 +8,34 @@ import { api } from '../services/api';
 
 export default function RollingPage({ user, onNavigate }) {
   const [records, setRecords] = useState(ROLLING_RECORDS);
-  const [witheringRecords] = useState(WITHERING_RECORDS);
+  const [witheringRecords, setWitheringRecords] = useState(WITHERING_RECORDS);
   const [batches, setBatches] = useState(PRODUCTION_BATCHES);
   const [activeTab, setActiveTab] = useState('rolling_records'); // 'rolling_records' | 'production_batches' | 'withering_records'
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState('All'); // 'All' | 'In Progress' | 'Completed'
 
-  // Load real production batches and rolling stage logs from DB
+  // Load real production batches and rolling/withering stage logs from DB
   useEffect(() => {
     api.getBatches().then(data => { if (data && data.length) setBatches(data); });
     api.getStageLogs().then(data => {
       if (data && data.length) {
+        const witherLogs = data.filter(l => l.stage_id === 1);
+        if (witherLogs.length) {
+          setWitheringRecords(witherLogs.map((l, i) => ({
+            wither_id: l.stage_log_id || (i + 1),
+            batch_id: l.batch_id,
+            trough_no: l.machine_no || `TR-0${i + 1}`,
+            trough_name: `Withering Trough #0${i + 1}`,
+            wither_date: l.start_time?.split(' ')[0] || new Date().toISOString().split('T')[0],
+            start_time: l.start_time?.split(' ')[1]?.slice(0, 5) || '06:30',
+            end_time: l.end_time?.split(' ')[1]?.slice(0, 5) || '...',
+            green_leaf_qty: l.input_weight || 0,
+            withered_leaf_qty: l.output_weight || 0,
+            moisture_loss_pct: l.input_weight ? (((l.weight_loss || 0) / l.input_weight) * 100).toFixed(1) : 0,
+            temperature: l.temperature_celsius ?? 24.5,
+            status: l.end_time ? 'Completed' : 'In Progress',
+          })));
+        }
         const rollingLogs = data.filter(l => l.stage_id === 2);
         if (rollingLogs.length) {
           setRecords(rollingLogs.map((l, i) => ({
