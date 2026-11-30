@@ -112,7 +112,7 @@ router.get('/notifications', requireAuth, async (req, res) => {
           title: `Leaf Intake: ${c.slip_no}`,
           body: `${c.net_weight} kg net leaf (${c.gross_weight} kg gross) recorded at factory intake.`,
           time: `${c.date || ''} ${c.time || ''}`.trim(),
-          page: 'collection',
+          page: role === 'Inventory Officer' ? 'inventory_inputs' : 'collection',
         });
       }
 
@@ -142,40 +142,114 @@ router.get('/notifications', requireAuth, async (req, res) => {
           title: `Pending Payment: ${p.invoice_no}`,
           body: `${p.supplier_name} — Rs. ${Number(p.net_payable || 0).toLocaleString()} (${p.total_leaf_kg} kg) awaiting approval.`,
           time: p.pay_date,
-          page: 'finance',
+          page: role === 'Administrator'
+            ? 'admin_reports'
+            : role === 'Inventory Officer'
+            ? 'inventory'
+            : role === 'Grading Officer'
+            ? 'grading'
+            : 'finance',
         });
       }
     }
 
-    // 2. Active & recent production batches
+    // 2. Active & recent production batches (with sequential stage-to-stage handoff notifications)
     if (isProduction || isInventoryOrGrading) {
       const batches = await query(`
-        SELECT b.batch_id, b.batch_code, b.prod_date, b.input_qty, b.wastage_qty, b.batch_status, COUNT(l.stage_log_id) AS logged_stages
+        SELECT b.batch_id, b.batch_code, b.prod_date, b.input_qty, b.wastage_qty, b.batch_status,
+               COUNT(DISTINCT l.stage_id) AS logged_stages,
+               COALESCE(SUM(l.weight_loss), 0) AS stage_loss_total,
+               MAX(CASE WHEN l.stage_id = 1 AND l.output_weight > 0 THEN 1 ELSE 0 END) AS s1_done,
+               MAX(CASE WHEN l.stage_id = 1 THEN l.output_weight ELSE 0 END) AS s1_out,
+               MAX(CASE WHEN l.stage_id = 2 AND l.output_weight > 0 THEN 1 ELSE 0 END) AS s2_done,
+               MAX(CASE WHEN l.stage_id = 2 THEN l.output_weight ELSE 0 END) AS s2_out,
+               MAX(CASE WHEN l.stage_id = 3 AND l.output_weight > 0 THEN 1 ELSE 0 END) AS s3_done,
+               MAX(CASE WHEN l.stage_id = 3 THEN l.output_weight ELSE 0 END) AS s3_out,
+               MAX(CASE WHEN l.stage_id = 4 AND l.output_weight > 0 THEN 1 ELSE 0 END) AS s4_done,
+               MAX(CASE WHEN l.stage_id = 4 THEN l.output_weight ELSE 0 END) AS s4_out
         FROM production_batch b
         LEFT JOIN production_stage_log l ON b.batch_id = l.batch_id
         GROUP BY b.batch_id
         ORDER BY b.batch_id DESC
-        LIMIT 5
+        LIMIT 8
       `);
       for (const b of batches) {
+        const effectiveWastage = Number(b.wastage_qty || b.stage_loss_total || 0);
         if (b.batch_status === 'In Progress') {
-          notifications.push({
-            id: `batch-${b.batch_id}-InProgress-${b.logged_stages}`,
-            type: 'info',
-            title: `Batch ${b.batch_code} In Progress`,
-            body: `${b.input_qty} kg leaf input — ${b.logged_stages}/5 processing stages logged.`,
-            time: b.prod_date,
-            page: 'production',
-          });
+          if (role === 'Withering Officer' && !b.s1_done) {
+            notifications.push({
+              id: `handoff-${b.batch_id}-stage1`,
+              type: 'info',
+              title: `New Batch Ready for Withering: ${b.batch_code}`,
+              body: `${b.input_qty} kg green leaf input awaiting Stage 1 Withering log.`,
+              time: b.prod_date,
+              page: 'withering',
+            });
+          } else if (role === 'Rolling Officer' && b.s1_done && !b.s2_done) {
+            notifications.push({
+              id: `handoff-${b.batch_id}-stage2`,
+              type: 'info',
+              title: `Withering Complete — Ready for Rolling: ${b.batch_code}`,
+              body: `${Number(b.s1_out).toFixed(1)} kg withered leaf ready for Stage 2 Rolling.`,
+              time: b.prod_date,
+              page: 'rolling',
+            });
+          } else if (role === 'Aeration Officer' && b.s2_done && !b.s3_done) {
+            notifications.push({
+              id: `handoff-${b.batch_id}-stage3`,
+              type: 'info',
+              title: `Rolling Complete — Ready for Aeration: ${b.batch_code}`,
+              body: `${Number(b.s2_out).toFixed(1)} kg rolled leaf ready for Stage 3 Fermentation.`,
+              time: b.prod_date,
+              page: 'aeration',
+            });
+          } else if (role === 'Drying Officer' && b.s3_done && !b.s4_done) {
+            notifications.push({
+              id: `handoff-${b.batch_id}-stage4`,
+              type: 'info',
+              title: `Aeration Complete — Ready for Drying: ${b.batch_code}`,
+              body: `${Number(b.s3_out).toFixed(1)} kg fermented leaf ready for Stage 4 Drying.`,
+              time: b.prod_date,
+              page: 'drying',
+            });
+          } else if (role === 'Grading Officer' && b.s4_done) {
+            notifications.push({
+              id: `handoff-${b.batch_id}-grading`,
+              type: 'success',
+              title: `Drying Output Ready for Grading: ${b.batch_code}`,
+              body: `${Number(b.s4_out).toFixed(1)} kg dried tea ready for grade sorting & lot entry.`,
+              time: b.prod_date,
+              page: 'grading',
+            });
+          } else if (isAdminOrManager) {
+            notifications.push({
+              id: `batch-${b.batch_id}-InProgress-${b.logged_stages}`,
+              type: 'info',
+              title: `Batch ${b.batch_code} In Progress`,
+              body: `${b.input_qty} kg leaf input — ${b.logged_stages}/4 processing stages logged (${effectiveWastage.toFixed(1)} kg wastage).`,
+              time: b.prod_date,
+              page: 'production',
+            });
+          }
         } else if (b.batch_status === 'Completed') {
-          notifications.push({
-            id: `batch-${b.batch_id}-Completed`,
-            type: 'success',
-            title: `Batch ${b.batch_code} Completed`,
-            body: `Production finished (${b.input_qty} kg input, ${b.wastage_qty} kg wastage). Ready for grading & stock.`,
-            time: b.prod_date,
-            page: isInventoryOrGrading ? 'grading' : 'production',
-          });
+          if (isAdminOrManager || role === 'Grading Officer' || role === 'Inventory Officer' || role === 'Packaging Officer') {
+            notifications.push({
+              id: `batch-${b.batch_id}-Completed`,
+              type: 'success',
+              title: `Batch ${b.batch_code} Completed`,
+              body: `Production finished (${b.input_qty} kg input, ${effectiveWastage.toFixed(1)} kg wastage). Ready for grading & stock.`,
+              time: b.prod_date,
+              page: role === 'Administrator'
+                ? 'production'
+                : role === 'Inventory Officer'
+                ? 'inventory_stock'
+                : role === 'Packaging Officer'
+                ? 'packaging'
+                : isInventoryOrGrading
+                ? 'grading'
+                : 'production',
+            });
+          }
         }
       }
     }
@@ -201,7 +275,13 @@ router.get('/notifications', requireAuth, async (req, res) => {
             ? `${g.grade_name} finished tea inventory is currently 0 kg.`
             : `${g.grade_name} stock is ${kg.toFixed(1)} kg (below 120 kg threshold).`,
           time: 'Live Inventory',
-          page: 'inventory',
+          page: role === 'Administrator'
+            ? 'admin_reports'
+            : role === 'Inventory Officer'
+            ? 'inventory_stock'
+            : role === 'Grading Officer'
+            ? 'grading'
+            : 'inventory',
         });
       }
     }
@@ -223,7 +303,7 @@ router.get('/notifications', requireAuth, async (req, res) => {
           title: `Leaf Collection: ${c.slip_no}`,
           body: `${c.supplier_name || 'Supplier'} delivered ${c.net_weight} kg net leaf (${c.route_name || 'Estate Route'}).`,
           time: `${c.date || ''} ${c.time || ''}`.trim(),
-          page: 'collection',
+          page: role === 'Inventory Officer' ? 'inventory_inputs' : 'collection',
         });
       }
     }
@@ -244,7 +324,13 @@ router.get('/notifications', requireAuth, async (req, res) => {
           title: `Sales Invoice ${s.payment_status}: ${s.invoice_no}`,
           body: `${s.buyer_name} — ${s.total_weight_kg} kg (Rs. ${Number(s.total_amount || 0).toLocaleString()}).`,
           time: s.invoice_date,
-          page: 'finance',
+          page: role === 'Administrator'
+            ? 'admin_reports'
+            : role === 'Inventory Officer'
+            ? 'inventory'
+            : role === 'Grading Officer'
+            ? 'grading'
+            : 'finance',
         });
       }
     }
@@ -265,7 +351,13 @@ router.get('/notifications', requireAuth, async (req, res) => {
           title: `Payment Settled: ${p.invoice_no}`,
           body: `${p.supplier_name} — Rs. ${Number(p.net_payable || 0).toLocaleString()} via ${p.payment_method || 'Bank Transfer'}.`,
           time: p.pay_date,
-          page: 'finance',
+          page: role === 'Administrator'
+            ? 'admin_reports'
+            : role === 'Inventory Officer'
+            ? 'inventory'
+            : role === 'Grading Officer'
+            ? 'grading'
+            : 'finance',
         });
       }
     }
