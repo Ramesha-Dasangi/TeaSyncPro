@@ -1,68 +1,79 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import {
   Activity, Plus, CheckCircle2, Clock, Thermometer, Droplets,
   Search, Filter, Edit3, Trash2, X, AlertTriangle, Eye, Factory, RotateCw, Sparkles
 } from 'lucide-react';
-import { AERATION_RECORDS, ROLLING_RECORDS, PRODUCTION_BATCHES } from '../data/mockData';
+import { ROLES } from '../data/mockData';
 import { api } from '../services/api';
 
+const BED_MAP = {
+  'AB-01': 'Fermentation Bed #01',
+  'AB-02': 'Fermentation Bed #02',
+  'CFU-01': 'Continuous Fermenting Unit #01',
+  'CFU-02': 'Continuous Fermenting Unit #02'
+};
+
 export default function AerationPage({ user, onNavigate }) {
-  const [records, setRecords] = useState(AERATION_RECORDS);
-  const [rollingRecords, setRollingRecords] = useState(ROLLING_RECORDS);
-  const [batches, setBatches] = useState(PRODUCTION_BATCHES);
+  const isReadOnly = user?.role === ROLES.ADMIN;
+  const [records, setRecords] = useState([]);
+  const [rollingRecords, setRollingRecords] = useState([]);
+  const [batches, setBatches] = useState([]);
   const [activeTab, setActiveTab] = useState('aeration_records'); // 'aeration_records' | 'production_batches' | 'rolling_records'
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState('All'); // 'All' | 'In Progress' | 'Completed'
 
+  const loadAerationData = useCallback(async () => {
+    const [dbBatches, dbLogs] = await Promise.all([api.getBatches(), api.getStageLogs()]);
+    setBatches(Array.isArray(dbBatches) ? dbBatches : []);
+    const logs = Array.isArray(dbLogs) ? dbLogs : [];
+    const rollingLogs = logs.filter(l => Number(l.stage_id) === 2);
+    setRollingRecords(rollingLogs.map((l, i) => ({
+      roll_id: l.stage_log_id || (i + 1),
+      batch_id: l.batch_id,
+      roller_no: l.machine_no || `RM-0${i + 1}`,
+      roller_name: `Orthodox Roller #${String(l.machine_no || `0${i + 1}`).replace('RM-', '')}`,
+      roll_date: String(l.start_time || '').slice(0, 10) || new Date().toISOString().split('T')[0],
+      start_time: String(l.start_time || '').slice(11, 16) || '10:30',
+      end_time: String(l.end_time || '').slice(11, 16) || '...',
+      input_withered_qty: parseFloat(l.input_weight) || 0,
+      output_rolled_qty: parseFloat(l.output_weight) || 0,
+      weight_loss: parseFloat(l.weight_loss) || 0,
+      dhool_percentage: 42.5,
+      officer_name: 'Rolling Officer',
+      status: l.end_time ? 'Completed' : 'In Progress',
+    })));
+    const aerationLogs = logs.filter(l => Number(l.stage_id) === 3);
+    setRecords(aerationLogs.map((l, i) => ({
+      aeration_id: l.stage_log_id || (i + 1),
+      stage_log_id: l.stage_log_id,
+      batch_id: l.batch_id,
+      roll_id: 1,
+      bed_no: l.machine_no || `AB-0${i + 1}`,
+      bed_name: BED_MAP[l.machine_no] || `Fermentation Bed #0${i + 1}`,
+      aeration_date: String(l.start_time || '').slice(0, 10) || new Date().toISOString().split('T')[0],
+      start_time: String(l.start_time || '').slice(11, 16) || '14:00',
+      end_time: String(l.end_time || '').slice(11, 16) || '...',
+      input_rolled_qty: parseFloat(l.input_weight) || 0,
+      output_fermented_qty: parseFloat(l.output_weight) || 0,
+      weight_loss: parseFloat(l.weight_loss) || 0,
+      ferment_duration_mins: 150,
+      bed_temperature: l.temperature_celsius ?? 28.0,
+      humidity_pct: 90,
+      color_development: 'Bright Coppery',
+      aroma_character: 'Brisk Floral',
+      status: l.end_time ? 'Completed' : 'In Progress',
+      officer_name: user?.name || 'Aeration Officer',
+      remarks: `Batch #${l.batch_id} - Aeration stage log`
+    })));
+  }, [user?.name]);
+
   // Load real production batches and aeration/rolling stage logs from DB
   useEffect(() => {
-    api.getBatches().then(data => { if (data && data.length) setBatches(data); });
-    api.getStageLogs().then(data => {
-      if (data && data.length) {
-        const rollingLogs = data.filter(l => l.stage_id === 2);
-        if (rollingLogs.length) {
-          setRollingRecords(rollingLogs.map((l, i) => ({
-            roll_id: l.stage_log_id || (i + 1),
-            batch_id: l.batch_id,
-            roller_no: l.machine_no || `RM-0${i + 1}`,
-            roller_name: `Orthodox Roller #0${i + 1}`,
-            roll_date: l.start_time?.split(' ')[0] || new Date().toISOString().split('T')[0],
-            start_time: l.start_time?.split(' ')[1]?.slice(0, 5) || '10:30',
-            end_time: l.end_time?.split(' ')[1]?.slice(0, 5) || '...',
-            input_withered_qty: l.input_weight || 0,
-            output_rolled_qty: l.output_weight || 0,
-            weight_loss: l.weight_loss || 0,
-            dhool_percentage: 42.5,
-            status: l.end_time ? 'Completed' : 'In Progress',
-          })));
-        }
-        const aerationLogs = data.filter(l => l.stage_id === 3);
-        if (aerationLogs.length) {
-          setRecords(aerationLogs.map((l, i) => ({
-            aeration_id: l.stage_log_id || (i + 1),
-            batch_id: l.batch_id,
-            roll_id: 1,
-            bed_no: l.machine_no || `AB-0${i + 1}`,
-            bed_name: `Fermentation Bed #0${i + 1}`,
-            aeration_date: l.start_time?.split(' ')[0] || new Date().toISOString().split('T')[0],
-            start_time: l.start_time?.split(' ')[1]?.slice(0, 5) || '14:00',
-            end_time: l.end_time?.split(' ')[1]?.slice(0, 5) || '...',
-            input_rolled_qty: l.input_weight || 0,
-            output_fermented_qty: l.output_weight || 0,
-            weight_loss: l.weight_loss || 0,
-            ferment_duration_mins: 150,
-            bed_temperature: l.temperature_celsius ?? 28.0,
-            humidity_pct: 90,
-            color_development: 'Bright Coppery',
-            aroma_character: 'Brisk Floral',
-            status: l.end_time ? 'Completed' : 'In Progress',
-            officer_name: user?.name || 'Aeration Officer',
-            remarks: `Batch #${l.batch_id} - Aeration stage log`
-          })));
-        }
-      }
-    });
-  }, []);
+    loadAerationData();
+    const handler = () => loadAerationData();
+    window.addEventListener('teasync:data-changed', handler);
+    return () => window.removeEventListener('teasync:data-changed', handler);
+  }, [loadAerationData]);
 
   // Modals
   const [showAddModal, setShowAddModal] = useState(false);
@@ -140,20 +151,20 @@ export default function AerationPage({ user, onNavigate }) {
       end_time: formData.end_time ? `${formData.aeration_date} ${formData.end_time}:00` : null
     });
 
+    if (saved?.__error) {
+      showNotification(saved.error || 'Failed to save aeration record.');
+      return;
+    }
+
     const newId = saved?.stage_log_id || (records.length > 0 ? Math.max(...records.map(r => r.aeration_id)) + 1 : 1);
-    const bedMap = {
-      'AB-01': 'Fermentation Bed #01',
-      'AB-02': 'Fermentation Bed #02',
-      'CFU-01': 'Continuous Fermenting Unit #01',
-      'CFU-02': 'Continuous Fermenting Unit #02'
-    };
 
     const newRecord = {
       aeration_id: newId,
+      stage_log_id: saved?.stage_log_id,
       batch_id: parseInt(formData.batch_id, 10),
       roll_id: parseInt(formData.roll_id, 10) || 1,
       bed_no: formData.bed_no,
-      bed_name: bedMap[formData.bed_no] || formData.bed_no,
+      bed_name: BED_MAP[formData.bed_no] || formData.bed_no,
       aeration_date: formData.aeration_date,
       start_time: formData.start_time,
       end_time: formData.end_time || '...',
@@ -185,7 +196,7 @@ export default function AerationPage({ user, onNavigate }) {
       bed_name: rec.bed_name,
       aeration_date: rec.aeration_date,
       start_time: rec.start_time,
-      end_time: rec.end_time === '...' ? new Date().toTimeString().slice(0, 5) : rec.end_time,
+      end_time: rec.end_time === '...' || !rec.end_time ? new Date().toTimeString().slice(0, 5) : rec.end_time,
       input_rolled_qty: rec.input_rolled_qty,
       output_fermented_qty: rec.output_fermented_qty,
       ferment_duration_mins: rec.ferment_duration_mins,
@@ -201,13 +212,33 @@ export default function AerationPage({ user, onNavigate }) {
   };
 
   // 2. Update Aeration Record Handler
-  const handleUpdateRecord = (e) => {
+  const handleUpdateRecord = async (e) => {
     e.preventDefault();
     if (!selectedRecord) return;
 
     const inputQty = parseFloat(formData.input_rolled_qty) || 0;
     const outputQty = parseFloat(formData.output_fermented_qty) || 0;
     const weightLoss = Math.max(0, inputQty - outputQty);
+    const tempVal = parseFloat(formData.bed_temperature) || 28.0;
+    const endTimeVal = formData.status === 'Completed'
+      ? `${formData.aeration_date} ${formData.end_time || '16:30'}:00`
+      : (formData.end_time ? `${formData.aeration_date} ${formData.end_time}:00` : null);
+
+    if (selectedRecord.stage_log_id) {
+      const res = await api.updateStageLog(selectedRecord.stage_log_id, {
+        batch_id: parseInt(formData.batch_id, 10),
+        machine_no: formData.bed_no,
+        input_weight: inputQty,
+        output_weight: outputQty,
+        temperature_celsius: tempVal,
+        start_time: `${formData.aeration_date} ${formData.start_time}:00`,
+        end_time: endTimeVal
+      });
+      if (res?.__error) {
+        showNotification(res.error || 'Failed to update aeration record.');
+        return;
+      }
+    }
 
     const updated = records.map(r => {
       if (r.aeration_id === selectedRecord.aeration_id) {
@@ -215,6 +246,7 @@ export default function AerationPage({ user, onNavigate }) {
           ...r,
           batch_id: parseInt(formData.batch_id, 10),
           bed_no: formData.bed_no,
+          bed_name: BED_MAP[formData.bed_no] || formData.bed_no,
           aeration_date: formData.aeration_date,
           start_time: formData.start_time,
           end_time: formData.end_time || '...',
@@ -222,7 +254,7 @@ export default function AerationPage({ user, onNavigate }) {
           output_fermented_qty: outputQty,
           weight_loss: parseFloat(weightLoss.toFixed(1)),
           ferment_duration_mins: parseInt(formData.ferment_duration_mins, 10) || 150,
-          bed_temperature: parseFloat(formData.bed_temperature) || 28.0,
+          bed_temperature: tempVal,
           humidity_pct: parseFloat(formData.humidity_pct) || 90,
           color_development: formData.color_development,
           aroma_character: formData.aroma_character,
@@ -246,8 +278,15 @@ export default function AerationPage({ user, onNavigate }) {
   };
 
   // 3. Delete Aeration Record Handler
-  const handleDeleteRecord = () => {
+  const handleDeleteRecord = async () => {
     if (!selectedRecord) return;
+    if (selectedRecord.stage_log_id) {
+      const res = await api.deleteStageLog(selectedRecord.stage_log_id);
+      if (res?.__error) {
+        showNotification(res.error || 'Failed to delete aeration record.');
+        return;
+      }
+    }
     setRecords(records.filter(r => r.aeration_id !== selectedRecord.aeration_id));
     setShowDeleteModal(false);
     showNotification(`Aeration Record #${selectedRecord.aeration_id} deleted successfully!`);
@@ -269,35 +308,37 @@ export default function AerationPage({ user, onNavigate }) {
         </div>
 
         <div className="flex items-center gap-3">
-          <button
-            type="button"
-            className="btn btn-primary flex items-center gap-2"
-            onClick={() => {
-              setFormData({
-                batch_id: 1,
-                roll_id: 1,
-                bed_no: 'AB-01',
-                bed_name: 'Fermentation Bed #01',
-                aeration_date: new Date().toISOString().split('T')[0],
-                start_time: '14:00',
-                end_time: '',
-                input_rolled_qty: 1500,
-                output_fermented_qty: 1425,
-                ferment_duration_mins: 150,
-                bed_temperature: 28.2,
-                humidity_pct: 92,
-                color_development: 'Bright Coppery Red',
-                aroma_character: 'Rich Fruity Floral',
-                status: 'In Progress',
-                officer_name: user?.name || 'Priya Fernando',
-                remarks: 'Optimal oxygenation and humidity maintained.'
-              });
-              setShowAddModal(true);
-            }}
-          >
-            <Plus size={18} />
-            Add Aeration Record
-          </button>
+          {!isReadOnly && (
+            <button
+              type="button"
+              className="btn btn-primary flex items-center gap-2"
+              onClick={() => {
+                setFormData({
+                  batch_id: batches[0]?.batch_id || 1,
+                  roll_id: 1,
+                  bed_no: 'AB-01',
+                  bed_name: 'Fermentation Bed #01',
+                  aeration_date: new Date().toISOString().split('T')[0],
+                  start_time: '14:00',
+                  end_time: '',
+                  input_rolled_qty: 1500,
+                  output_fermented_qty: 1425,
+                  ferment_duration_mins: 150,
+                  bed_temperature: 28.2,
+                  humidity_pct: 92,
+                  color_development: 'Bright Coppery Red',
+                  aroma_character: 'Rich Fruity Floral',
+                  status: 'In Progress',
+                  officer_name: user?.name || 'Aeration Officer',
+                  remarks: 'Optimal oxygenation and humidity maintained.'
+                });
+                setShowAddModal(true);
+              }}
+            >
+              <Plus size={18} />
+              Add Aeration Record
+            </button>
+          )}
         </div>
       </div>
 
