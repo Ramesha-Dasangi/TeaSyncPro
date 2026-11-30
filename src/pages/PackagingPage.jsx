@@ -1,13 +1,10 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import {
   Package, Box, Plus, Pencil, Trash2, Search, X, QrCode,
   CheckCircle2, Award, AlertCircle, Calendar, DollarSign,
   Printer, ArrowDownRight, Tag, Layers, ShieldCheck, Warehouse
 } from 'lucide-react';
-import {
-  TEA_GRADES, FINISHED_OUTPUTS, PACKAGING_RECORDS,
-  PRODUCTION_BATCHES
-} from '../data/mockData';
+import { ROLES } from '../data/mockData';
 import { api } from '../services/api';
 import LotQRCode from '../components/LotQRCode';
 
@@ -57,11 +54,12 @@ function FormRow({ label, children }) {
 }
 
 export default function PackagingPage({ user, onNavigate }) {
+  const isGradedReadOnly = user?.role === ROLES.PACKAGING_OFFICER || user?.role === ROLES.ADMIN;
   const [activeTab, setActiveTab] = useState('packaging'); // 'packaging' | 'graded_tea'
   const [notification, setNotification] = useState('');
 
-  // Packaging Records State
-  const [packRecords, setPackRecords] = useState(PACKAGING_RECORDS.map(r => ({ ...r })));
+  // Live MySQL Packaging & Graded Tea State
+  const [packRecords, setPackRecords] = useState([]);
   const [packSearch, setPackSearch] = useState('');
   const [qcFilter, setQcFilter] = useState('ALL');
   const [showAddPack, setShowAddPack] = useState(false);
@@ -69,48 +67,87 @@ export default function PackagingPage({ user, onNavigate }) {
   const [deletePackItem, setDeletePackItem] = useState(null);
   const [labelItem, setLabelItem] = useState(null);
 
-  // Graded Tea State
-  const [gradedRecords, setGradedRecords] = useState(FINISHED_OUTPUTS.map(g => ({ ...g })));
-  const [teaGrades, setTeaGrades] = useState(TEA_GRADES);
+  const [gradedRecords, setGradedRecords] = useState([]);
+  const [teaGrades, setTeaGrades] = useState([]);
+  const [batchesList, setBatchesList] = useState([]);
   const [gradedSearch, setGradedSearch] = useState('');
   const [showAddGraded, setShowAddGraded] = useState(false);
 
+  const loadPackagingData = useCallback(async () => {
+    const [dbGrades, dbOutputs, dbBatches] = await Promise.all([
+      api.getTeaGrades(),
+      api.getFinishedOutputs(),
+      api.getBatches()
+    ]);
+    const grades = Array.isArray(dbGrades) ? dbGrades : [];
+    const outputs = Array.isArray(dbOutputs) ? dbOutputs : [];
+    const bats = Array.isArray(dbBatches) ? dbBatches : [];
+    setTeaGrades(grades);
+    setBatchesList(bats);
+    setGradedRecords(outputs.map(o => ({
+      ...o,
+      quantity: o.quantity_bags ?? o.quantity ?? 0
+    })));
+    setPackRecords(outputs.map((o, i) => {
+      const bags = parseInt(o.quantity_bags ?? o.quantity ?? 1, 10) || 1;
+      const netKg = parseFloat(o.net_weight_kg ?? (bags * 50)) || bags * 50;
+      const bayIdx = o.grade_id ? (Number(o.grade_id) % 3) : (i % 3);
+      const bayLabel = bayIdx === 0 ? 'Bay A - Export Ready' : bayIdx === 1 ? 'Bay B - Local Wholesale' : 'Bay C - Quarantine / Inspection';
+      return {
+        pack_id: o.output_id,
+        output_id: o.output_id,
+        lot_no: o.lot_number || `LOT-${new Date().getFullYear()}-${100 + o.output_id}`,
+        batch_id: o.batch_id,
+        grade_id: o.grade_id,
+        pack_date: String(o.out_date || '').slice(0, 10) || new Date().toISOString().slice(0, 10),
+        package_type: '50kg Multiwall Paper Sack',
+        total_packages: bags,
+        net_weight_kg: netKg,
+        gross_weight_kg: netKg + bags * 0.5,
+        packing_material: 'Multiwall Kraft Paper with Alu Foil Liner',
+        sealing_type: 'Heat Sealed & Continuous Stitching',
+        pallet_no: `PL-${String(o.output_id).padStart(2, '0')}`,
+        storage_bay: bayLabel,
+        qc_status: o.invoice_id ? 'Passed - Export Grade' : 'Passed',
+        officer_name: user?.name || 'Packaging Officer',
+        unit_cost: o.unit_cost ?? 1650,
+        tax_percentage: o.tax_percentage ?? 8,
+        remarks: 'Verified lot in warehouse'
+      };
+    }));
+  }, [user?.name]);
+
   useEffect(() => {
-    api.getTeaGrades().then(data => { if (data && data.length) setTeaGrades(data); });
-    api.getFinishedOutputs().then(data => {
-      if (data && data.length) {
-        setGradedRecords(data.map(o => ({
-          ...o,
-          quantity: o.quantity_bags ?? o.quantity ?? 0
-        })));
-      }
-    });
-  }, []);
+    loadPackagingData();
+    const handler = () => loadPackagingData();
+    window.addEventListener('teasync:data-changed', handler);
+    return () => window.removeEventListener('teasync:data-changed', handler);
+  }, [loadPackagingData]);
 
   // Packaging Form State
   const emptyPackForm = {
-    lot_no: `LOT-2026-PKG-0${packRecords.length + 1}`,
-    batch_id: 2,
-    grade_id: 1,
+    lot_no: `LOT-${new Date().getFullYear()}-${Date.now().toString().slice(-4)}`,
+    batch_id: batchesList[0]?.batch_id || 1,
+    grade_id: teaGrades[0]?.grade_id || 1,
     pack_date: new Date().toISOString().slice(0, 10),
     package_type: '50kg Multiwall Paper Sack',
-    total_packages: 50,
-    net_weight_kg: 2500,
-    gross_weight_kg: 2525,
+    total_packages: 20,
+    net_weight_kg: 1000,
+    gross_weight_kg: 1010,
     packing_material: 'Multiwall Kraft Paper with Alu Foil Liner',
     sealing_type: 'Heat Sealed & Continuous Stitching',
     pallet_no: `PL-0${packRecords.length + 1}`,
     storage_bay: 'Bay A - Export Ready',
     qc_status: 'Passed',
-    officer_name: user?.name || 'Tharaka Bandara',
+    officer_name: user?.name || 'Packaging Officer',
     remarks: 'Vacuum sealed and ready for dispatch.'
   };
   const [packForm, setPackForm] = useState(emptyPackForm);
 
   // Graded Tea Form State
   const emptyGradedForm = {
-    batch_id: 2,
-    grade_id: 1,
+    batch_id: batchesList[0]?.batch_id || 1,
+    grade_id: teaGrades[0]?.grade_id || 1,
     quantity: 50,
     unit_cost: 1750,
     out_date: new Date().toISOString().slice(0, 10),
@@ -125,53 +162,65 @@ export default function PackagingPage({ user, onNavigate }) {
 
   const getGradeName = (id) => teaGrades.find(g => g.grade_id === Number(id))?.grade_name || `Grade #${id}`;
 
-  // Packaging CRUD
-  const handleAddPack = () => {
-    const newId = Math.max(...packRecords.map(r => r.pack_id), 0) + 1;
-    const newRecord = {
-      ...packForm,
-      pack_id: newId,
-      batch_id: Number(packForm.batch_id),
-      grade_id: Number(packForm.grade_id),
-      total_packages: Number(packForm.total_packages),
-      net_weight_kg: Number(packForm.net_weight_kg),
-      gross_weight_kg: Number(packForm.gross_weight_kg)
-    };
-    setPackRecords(prev => [newRecord, ...prev]);
-    setShowAddPack(false);
-    setPackForm({
-      ...emptyPackForm,
-      lot_no: `LOT-2026-PKG-0${newId + 1}`,
-      pallet_no: `PL-0${newId + 1}`
+  // Packaging CRUD (persisted to MySQL finished_output)
+  const handleAddPack = async () => {
+    const saved = await api.createPackagingLot({
+      batch_id: Number(packForm.batch_id || batchesList[0]?.batch_id || 1),
+      grade_id: Number(packForm.grade_id || teaGrades[0]?.grade_id || 1),
+      lot_number: packForm.lot_no.trim(),
+      out_date: packForm.pack_date,
+      quantity_bags: Number(packForm.total_packages) || 1,
+      net_weight_kg: Number(packForm.net_weight_kg) || 50,
+      unit_cost: 1650,
+      tax_percentage: 8
     });
-    notify(`Packaging Lot ${newRecord.lot_no} created successfully!`);
+    if (!saved || saved.__error) {
+      notify(saved?.error || 'Failed to save packaging lot to database.');
+      return;
+    }
+    setShowAddPack(false);
+    await loadPackagingData();
+    notify(`Packaging Lot ${saved.lot_number || packForm.lot_no} saved to database!`);
   };
 
-  const handleEditPack = () => {
-    setPackRecords(prev => prev.map(r => r.pack_id === editPackItem.pack_id ? {
-      ...editPackItem,
+  const handleEditPack = async () => {
+    const saved = await api.updatePackagingLot(editPackItem.output_id || editPackItem.pack_id, {
       batch_id: Number(editPackItem.batch_id),
       grade_id: Number(editPackItem.grade_id),
-      total_packages: Number(editPackItem.total_packages),
-      net_weight_kg: Number(editPackItem.net_weight_kg),
-      gross_weight_kg: Number(editPackItem.gross_weight_kg)
-    } : r));
+      lot_number: editPackItem.lot_no.trim(),
+      out_date: editPackItem.pack_date,
+      quantity_bags: Number(editPackItem.total_packages) || 1,
+      net_weight_kg: Number(editPackItem.net_weight_kg) || 50
+    });
+    if (!saved || saved.__error) {
+      notify(saved?.error || 'Failed to update packaging lot in database.');
+      return;
+    }
     setEditPackItem(null);
-    notify(`Packaging Record #${editPackItem.pack_id} updated successfully!`);
+    await loadPackagingData();
+    notify(`Packaging Record #${saved.output_id} updated in database!`);
   };
 
-  const handleDeletePack = () => {
-    setPackRecords(prev => prev.filter(r => r.pack_id !== deletePackItem.pack_id));
+  const handleDeletePack = async () => {
+    const targetId = deletePackItem.output_id || deletePackItem.pack_id;
+    const deletedLot = deletePackItem.lot_no;
+    const res = await api.deletePackagingLot(targetId);
+    if (!res || res.__error) {
+      notify(res?.error || 'Failed to delete packaging lot from database.');
+      setDeletePackItem(null);
+      return;
+    }
     setDeletePackItem(null);
-    notify(`Packaging Record #${deletePackItem.pack_id} (${deletePackItem.lot_no}) deleted.`);
+    await loadPackagingData();
+    notify(`Packaging Record (${deletedLot}) deleted from database.`);
   };
 
-  // Graded Tea Add
+  // Graded Tea Add (only when not View-Only)
   const handleAddGraded = async () => {
     const qty = Number(gradedForm.quantity) || 1;
     const payload = {
-      batch_id: Number(gradedForm.batch_id),
-      grade_id: Number(gradedForm.grade_id),
+      batch_id: Number(gradedForm.batch_id || batchesList[0]?.batch_id || 1),
+      grade_id: Number(gradedForm.grade_id || teaGrades[0]?.grade_id || 1),
       quantity_bags: qty,
       net_weight_kg: qty * 50,
       unit_cost: Number(gradedForm.unit_cost) || 0,
@@ -179,20 +228,14 @@ export default function PackagingPage({ user, onNavigate }) {
       tax_percentage: Number(gradedForm.tax_percentage) || 8
     };
     const saved = await api.createFinishedOutput(payload);
-    const newId = saved?.output_id || (Math.max(...gradedRecords.map(r => r.output_id), 0) + 1);
-    const newRecord = {
-      output_id: newId,
-      batch_id: payload.batch_id,
-      grade_id: payload.grade_id,
-      quantity: qty,
-      unit_cost: payload.unit_cost,
-      out_date: payload.out_date,
-      tax_percentage: payload.tax_percentage
-    };
-    setGradedRecords(prev => [newRecord, ...prev]);
+    if (!saved || saved.__error) {
+      notify(saved?.error || 'Failed to add grading record.');
+      return;
+    }
     setShowAddGraded(false);
     setGradedForm(emptyGradedForm);
-    notify(`New Graded Tea Record #${newId} added successfully!`);
+    await loadPackagingData();
+    notify(`New Graded Tea Record #${saved.output_id} saved to database!`);
   };
 
   // Filtered lists
@@ -246,6 +289,10 @@ export default function PackagingPage({ user, onNavigate }) {
           <button className="btn-primary" onClick={() => setShowAddPack(true)}>
             <Plus size={16} /> Add Packaging Record
           </button>
+        ) : isGradedReadOnly ? (
+          <span className="status-badge-pending" style={{ padding: '6px 12px', fontSize: 12 }}>
+            View-Only Mode ({user?.role || 'Read Only'})
+          </span>
         ) : (
           <button className="btn-primary" onClick={() => setShowAddGraded(true)}>
             <Plus size={16} /> Add Grading Record
@@ -421,9 +468,11 @@ export default function PackagingPage({ user, onNavigate }) {
                 style={{ paddingLeft: 32 }}
               />
             </div>
-            <button className="btn-primary" onClick={() => setShowAddGraded(true)}>
-              <Plus size={15} /> Add Grading Record
-            </button>
+            {!isGradedReadOnly && (
+              <button className="btn-primary" onClick={() => setShowAddGraded(true)}>
+                <Plus size={15} /> Add Grading Record
+              </button>
+            )}
           </div>
 
           {/* Graded Table */}
@@ -496,14 +545,14 @@ export default function PackagingPage({ user, onNavigate }) {
               </FormRow>
               <FormRow label="Production Batch">
                 <select className="select-field" value={packForm.batch_id} onChange={e => setPackForm(p => ({ ...p, batch_id: e.target.value }))}>
-                  {PRODUCTION_BATCHES.map(b => (
+                  {batchesList.map(b => (
                     <option key={b.batch_id} value={b.batch_id}>Batch #{b.batch_id} ({b.prod_date})</option>
                   ))}
                 </select>
               </FormRow>
               <FormRow label="Tea Grade">
                 <select className="select-field" value={packForm.grade_id} onChange={e => setPackForm(p => ({ ...p, grade_id: e.target.value }))}>
-                  {TEA_GRADES.map(g => (
+                  {teaGrades.map(g => (
                     <option key={g.grade_id} value={g.grade_id}>{g.grade_name} - {g.description}</option>
                   ))}
                 </select>
@@ -595,14 +644,14 @@ export default function PackagingPage({ user, onNavigate }) {
               </FormRow>
               <FormRow label="Production Batch">
                 <select className="select-field" value={editPackItem.batch_id} onChange={e => setEditPackItem(p => ({ ...p, batch_id: e.target.value }))}>
-                  {PRODUCTION_BATCHES.map(b => (
+                  {batchesList.map(b => (
                     <option key={b.batch_id} value={b.batch_id}>Batch #{b.batch_id} ({b.prod_date})</option>
                   ))}
                 </select>
               </FormRow>
               <FormRow label="Tea Grade">
                 <select className="select-field" value={editPackItem.grade_id} onChange={e => setEditPackItem(p => ({ ...p, grade_id: e.target.value }))}>
-                  {TEA_GRADES.map(g => (
+                  {teaGrades.map(g => (
                     <option key={g.grade_id} value={g.grade_id}>{g.grade_name} - {g.description}</option>
                   ))}
                 </select>
@@ -693,14 +742,14 @@ export default function PackagingPage({ user, onNavigate }) {
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 14 }}>
             <FormRow label="Batch Reference">
               <select className="select-field" value={gradedForm.batch_id} onChange={e => setGradedForm(p => ({ ...p, batch_id: e.target.value }))}>
-                {PRODUCTION_BATCHES.map(b => (
+                {batchesList.map(b => (
                   <option key={b.batch_id} value={b.batch_id}>Batch #{b.batch_id} ({b.prod_date})</option>
                 ))}
               </select>
             </FormRow>
             <FormRow label="Tea Grade">
               <select className="select-field" value={gradedForm.grade_id} onChange={e => setGradedForm(p => ({ ...p, grade_id: e.target.value }))}>
-                {TEA_GRADES.map(g => (
+                {teaGrades.map(g => (
                   <option key={g.grade_id} value={g.grade_id}>{g.grade_name} - {g.description}</option>
                 ))}
               </select>
