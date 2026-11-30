@@ -36,7 +36,7 @@ router.get('/:id', requireAuth, async (req, res) => {
 });
 
 // POST new supplier
-router.post('/', requireAuth, requireRole('Administrator', 'Factory Manager', 'Collection Officer', 'Finance Officer'), async (req, res) => {
+router.post('/', requireAuth, requireRole('Administrator', 'Factory Manager'), async (req, res) => {
   try {
     const {
       name,
@@ -66,9 +66,14 @@ router.post('/', requireAuth, requireRole('Administrator', 'Factory Manager', 'C
 });
 
 // PUT update supplier
-router.put('/:id', requireAuth, requireRole('Administrator', 'Factory Manager', 'Collection Officer', 'Finance Officer', 'Supplier'), async (req, res) => {
+router.put('/:id', requireAuth, requireRole('Administrator', 'Factory Manager', 'Supplier'), async (req, res) => {
   try {
     const { id } = req.params;
+    const existing = await getOne(`SELECT * FROM supplier WHERE supplier_id = ?`, [id]);
+    if (!existing) {
+      return res.status(404).json({ error: 'Supplier not found' });
+    }
+
     const {
       name,
       supplier_type,
@@ -78,14 +83,24 @@ router.put('/:id', requireAuth, requireRole('Administrator', 'Factory Manager', 
       bank_name,
       bank_account,
       transport_mode
-    } = req.body;
+    } = req.body || {};
 
     await execute(`
       UPDATE supplier
       SET name = ?, supplier_type = ?, phone = ?, email = ?,
           address = ?, bank_name = ?, bank_account = ?, transport_mode = ?
       WHERE supplier_id = ?
-    `, [name, supplier_type, phone, email, address, bank_name, bank_account, transport_mode, id]);
+    `, [
+      name ?? existing.name,
+      supplier_type ?? existing.supplier_type,
+      phone ?? existing.phone,
+      email !== undefined ? (email || null) : existing.email,
+      address ?? existing.address,
+      bank_name !== undefined ? (bank_name || null) : existing.bank_name,
+      bank_account !== undefined ? (bank_account || null) : existing.bank_account,
+      transport_mode ?? existing.transport_mode ?? 'Own Vehicle',
+      id
+    ]);
 
     const updated = await getOne(`SELECT * FROM supplier WHERE supplier_id = ?`, [id]);
     res.json(updated);
@@ -101,6 +116,9 @@ router.delete('/:id', requireAuth, requireRole('Administrator', 'Factory Manager
     await execute(`DELETE FROM supplier WHERE supplier_id = ?`, [id]);
     res.json({ message: 'Supplier deleted successfully', id: Number(id) });
   } catch (err) {
+    if (err.code === 'ER_ROW_IS_REFERENCED_2' || err.code === 'ER_ROW_IS_REFERENCED') {
+      return res.status(409).json({ error: 'Cannot delete supplier: existing leaf collections or payments reference this supplier.' });
+    }
     res.status(500).json({ error: err.message });
   }
 });
