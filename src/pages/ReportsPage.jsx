@@ -4,18 +4,6 @@ import {
   Leaf, Factory, Package, DollarSign, CheckCircle
 } from 'lucide-react';
 import api from '../services/api';
-import {
-  TEA_COLLECTIONS as MOCK_COLLECTIONS,
-  PRODUCTION_STAGE_LOGS as MOCK_STAGE_LOGS,
-  FINISHED_OUTPUTS as MOCK_OUTPUTS,
-  SUPPLIER_PAYMENTS as MOCK_PAYMENTS,
-  SUPPLIERS as MOCK_SUPPLIERS,
-  DAILY_LEAF_RATES as MOCK_RATES,
-  TEA_GRADES as MOCK_GRADES,
-  PRODUCTION_STAGES as MOCK_STAGES,
-  PRODUCTION_BATCHES as MOCK_BATCHES,
-  COLLECTION_SCHEDULES as MOCK_SCHEDULES
-} from '../data/mockData';
 
 // ─── helpers ────────────────────────────────────────────────────────────────
 const findSupplier  = (list, id) => list.find(s => s.supplier_id === id);
@@ -290,15 +278,20 @@ function ProductionStageReport({ stageLogs, batches, stages }) {
 function FinishedStockReport({ outputs, grades }) {
   const handlePrint = () => window.print();
   const handleCSV = () => {
-    const headers = ['Output ID', 'Batch ID', 'Grade', 'Quantity (kg)', 'Unit Cost (Rs.)', 'Tax %', 'Total Value (Rs.)', 'Date'];
-    const rows = outputs.map(fo => [
-      fo.output_id, fo.batch_id,
-      findGrade(grades, fo.grade_id)?.grade_name,
-      fo.net_weight_kg ?? fo.quantity,
-      fo.unit_cost, fo.tax_percentage,
-      ((fo.net_weight_kg ?? fo.quantity ?? 0) * (fo.unit_cost || 0) * (1 + (fo.tax_percentage || 0) / 100)).toFixed(0),
-      fo.out_date
-    ]);
+    const headers = ['Output ID', 'Batch ID', 'Grade', 'Bags', 'Weight (kg)', 'Unit Cost (Rs./Bag)', 'Tax %', 'Total Value (Rs.)', 'Date'];
+    const rows = outputs.map(fo => {
+      const bags = Number(fo.quantity_bags ?? fo.quantity ?? 1);
+      const wt = Number(fo.net_weight_kg ?? (bags * 50));
+      return [
+        fo.output_id, fo.batch_id,
+        findGrade(grades, fo.grade_id)?.grade_name,
+        bags,
+        wt,
+        fo.unit_cost, fo.tax_percentage,
+        (bags * (Number(fo.unit_cost) || 0) * (1 + (Number(fo.tax_percentage) || 0) / 100)).toFixed(0),
+        fo.out_date
+      ];
+    });
     const csv = [headers, ...rows].map(r => r.join(',')).join('\n');
     const a = document.createElement('a');
     a.href = 'data:text/csv;charset=utf-8,' + encodeURIComponent(csv);
@@ -306,8 +299,8 @@ function FinishedStockReport({ outputs, grades }) {
     a.click();
   };
 
-  const totalKg    = outputs.reduce((s, f) => s + (f.net_weight_kg ?? f.quantity ?? 0), 0);
-  const totalValue = outputs.reduce((s, f) => s + ((f.net_weight_kg ?? f.quantity ?? 0) * (f.unit_cost || 0) * (1 + (f.tax_percentage || 0) / 100)), 0);
+  const totalKg    = outputs.reduce((s, f) => s + Number(f.net_weight_kg ?? f.quantity ?? 0), 0);
+  const totalValue = outputs.reduce((s, f) => s + (Number(f.quantity_bags ?? f.quantity ?? 1) * (Number(f.unit_cost) || 0) * (1 + (Number(f.tax_percentage) || 0) / 100)), 0);
 
   return (
     <div>
@@ -348,14 +341,15 @@ function FinishedStockReport({ outputs, grades }) {
           <thead>
             <tr>
               <th>#</th><th>Batch ID</th><th>Date</th><th>Tea Grade</th><th>Grade Description</th>
-              <th>Quantity (kg)</th><th>Unit Cost (Rs.)</th><th>Tax %</th><th>Total Value (Rs.)</th>
+              <th>Bags</th><th>Weight (kg)</th><th>Unit Cost / Bag (Rs.)</th><th>Tax %</th><th>Total Value (Rs.)</th>
             </tr>
           </thead>
           <tbody>
             {outputs.map((fo, idx) => {
               const grade    = findGrade(grades, fo.grade_id);
-              const qty      = fo.net_weight_kg ?? fo.quantity ?? 0;
-              const totalVal = qty * (fo.unit_cost || 0) * (1 + (fo.tax_percentage || 0) / 100);
+              const bags     = Number(fo.quantity_bags ?? fo.quantity ?? 1);
+              const qty      = Number(fo.net_weight_kg ?? (bags * 50) ?? 0);
+              const totalVal = bags * (Number(fo.unit_cost) || 0) * (1 + (Number(fo.tax_percentage) || 0) / 100);
               const gradeBadgeClass = fo.grade_id === 1 ? 'badge-success' : fo.grade_id === 2 ? 'badge-info' : fo.grade_id === 4 ? 'badge-purple' : 'badge-neutral';
               return (
                 <tr key={fo.output_id}>
@@ -364,6 +358,7 @@ function FinishedStockReport({ outputs, grades }) {
                   <td>{fo.out_date}</td>
                   <td><span className={`badge ${gradeBadgeClass}`}>{grade?.grade_name}</span></td>
                   <td style={{ color: 'var(--slate-400)', fontSize: '0.78rem' }}>{grade?.description}</td>
+                  <td>{bags}</td>
                   <td style={{ fontWeight: 700, color: 'var(--emerald-400)' }}>{qty}</td>
                   <td>{(fo.unit_cost || 0).toLocaleString()}</td>
                   <td>{fo.tax_percentage || 0}%</td>
@@ -526,8 +521,11 @@ const REPORT_TABS = [
   { key: 'payments',   label: 'Supplier Payments',  icon: DollarSign },
 ];
 
-export default function ReportsPage() {
-  const [activeTab, setActiveTab] = useState('collection');
+export default function ReportsPage({ user }) {
+  const visibleTabs = user?.role === 'Grading Officer'
+    ? REPORT_TABS.filter(t => t.key === 'stock' || t.key === 'production')
+    : REPORT_TABS;
+  const [activeTab, setActiveTab] = useState(user?.role === 'Grading Officer' ? 'stock' : 'collection');
   const [loading, setLoading]     = useState(true);
 
   // ── live data state ──
@@ -545,30 +543,34 @@ export default function ReportsPage() {
   useEffect(() => {
     async function loadAll() {
       setLoading(true);
-      const [cols, sups, scheds, rts, logs, bats, outs, gds, pays] = await Promise.all([
+      const [cols, sups, scheds, rts, logs, bats, stgs, outs, gds, pays] = await Promise.all([
         api.getCollections(),
         api.getSuppliers(),
         api.getSchedules(),
         api.getRates(),
         api.getStageLogs(),
         api.getBatches(),
+        api.getProductionStages(),
         api.getFinishedOutputs(),
         api.getTeaGrades(),
         api.getSupplierPayments(),
       ]);
-      setCollections(cols  || MOCK_COLLECTIONS);
-      setSuppliers(sups    || MOCK_SUPPLIERS);
-      setSchedules(scheds  || MOCK_SCHEDULES);
-      setRates(rts         || MOCK_RATES);
-      setStageLogs(logs    || MOCK_STAGE_LOGS);
-      setBatches(bats      || MOCK_BATCHES);
-      setStages(MOCK_STAGES);           // stages list from mockData (static reference data)
-      setOutputs(outs      || MOCK_OUTPUTS);
-      setGrades(gds        || MOCK_GRADES);
-      setPayments(pays     || MOCK_PAYMENTS);
+      setCollections(Array.isArray(cols) ? cols : []);
+      setSuppliers(Array.isArray(sups) ? sups : []);
+      setSchedules(Array.isArray(scheds) ? scheds : []);
+      setRates(Array.isArray(rts) ? rts : []);
+      setStageLogs(Array.isArray(logs) ? logs : []);
+      setBatches(Array.isArray(bats) ? bats : []);
+      setStages(Array.isArray(stgs) ? stgs : []);
+      setOutputs(Array.isArray(outs) ? outs : []);
+      setGrades(Array.isArray(gds) ? gds : []);
+      setPayments(Array.isArray(pays) ? pays : []);
       setLoading(false);
     }
     loadAll();
+    const handler = () => loadAll();
+    window.addEventListener('teasync:data-changed', handler);
+    return () => window.removeEventListener('teasync:data-changed', handler);
   }, []);
 
   const renderReport = () => {
@@ -602,7 +604,7 @@ export default function ReportsPage() {
 
       {/* Report Tabs */}
       <div className="tab-bar no-print">
-        {REPORT_TABS.map(tab => (
+        {visibleTabs.map(tab => (
           <button
             key={tab.key}
             className={`tab-btn ${activeTab === tab.key ? 'active' : ''}`}
