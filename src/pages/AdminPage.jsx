@@ -121,8 +121,8 @@ function UsersTab({ notify }) {
       </div>
 
       {/* Toolbar */}
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
-        <div style={{ position: 'relative', width: 280 }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16, gap: 12, flexWrap: 'wrap' }}>
+        <div style={{ position: 'relative', width: 280, maxWidth: '100%', flex: '1 1 220px' }}>
           <Search size={15} style={{ position: 'absolute', left: 10, top: '50%', transform: 'translateY(-50%)', color: 'var(--text-secondary)' }} />
           <input className="input-field" value={search} onChange={e => setSearch(e.target.value)} placeholder="Search users…" style={{ paddingLeft: 32 }} />
         </div>
@@ -334,7 +334,7 @@ function SuppliersTab({ notify }) {
       </div>
 
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16, gap: 10, flexWrap: 'wrap' }}>
-        <div style={{ display: 'flex', gap: 10 }}>
+        <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', flex: '1 1 300px' }}>
           <div style={{ position: 'relative' }}>
             <Search size={15} style={{ position: 'absolute', left: 10, top: '50%', transform: 'translateY(-50%)', color: 'var(--text-secondary)' }} />
             <input className="input-field" value={search} onChange={e => setSearch(e.target.value)} placeholder="Search suppliers…" style={{ paddingLeft: 32, width: 240 }} />
@@ -484,8 +484,8 @@ function SchedulesTab({ notify }) {
         ))}
       </div>
 
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
-        <div style={{ position: 'relative' }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16, gap: 12, flexWrap: 'wrap' }}>
+        <div style={{ position: 'relative', flex: '1 1 220px', maxWidth: '100%' }}>
           <Search size={15} style={{ position: 'absolute', left: 10, top: '50%', transform: 'translateY(-50%)', color: 'var(--text-secondary)' }} />
           <input className="input-field" value={search} onChange={e => setSearch(e.target.value)} placeholder="Search schedules…" style={{ paddingLeft: 32, width: 260 }} />
         </div>
@@ -630,6 +630,7 @@ function RatesTab({ notify }) {
       </div>
 
       <div className="content-card" style={{ padding: 0, overflow: 'hidden' }}>
+        <div style={{ overflowX: 'auto' }}>
         <table style={{ width: '100%', borderCollapse: 'collapse' }}>
           <thead>
             <tr style={{ background: 'var(--table-header-bg)', borderBottom: '2px solid var(--border-color)' }}>
@@ -657,6 +658,7 @@ function RatesTab({ notify }) {
             ))}
           </tbody>
         </table>
+        </div>
       </div>
 
       {showAdd && (
@@ -800,6 +802,7 @@ function GradesTab({ notify }) {
             </button>
           </div>
           <div className="content-card" style={{ padding: 0, overflow: 'hidden' }}>
+            <div style={{ overflowX: 'auto' }}>
             <table style={{ width: '100%', borderCollapse: 'collapse' }}>
               <thead>
                 <tr style={{ background: 'var(--table-header-bg)', borderBottom: '2px solid var(--border-color)' }}>
@@ -824,6 +827,7 @@ function GradesTab({ notify }) {
                 ))}
               </tbody>
             </table>
+            </div>
           </div>
         </>
       )}
@@ -871,6 +875,7 @@ function GradesTab({ notify }) {
 
           <h4 style={{ color: 'var(--text-primary)', fontWeight: 700, marginBottom: 12 }}>Existing Grading Records</h4>
           <div className="content-card" style={{ padding: 0, overflow: 'hidden' }}>
+            <div style={{ overflowX: 'auto' }}>
             <table style={{ width: '100%', borderCollapse: 'collapse' }}>
               <thead>
                 <tr style={{ background: 'var(--table-header-bg)', borderBottom: '2px solid var(--border-color)' }}>
@@ -897,6 +902,7 @@ function GradesTab({ notify }) {
                 })}
               </tbody>
             </table>
+            </div>
           </div>
         </div>
       )}
