@@ -153,7 +153,7 @@ export default function CollectionPage({ user }) {
       gross_weight: gross,
       water_deduction_kg: deduction,
       bag_deduction_kg: 0,
-      rate_id: 1
+      rate_id: rates[0]?.rate_id || 1
     };
 
     // Save to Database via REST API
@@ -175,7 +175,7 @@ export default function CollectionPage({ user }) {
       water_deduction_kg: deduction,
       bag_deduction_kg: 0,
       net_weight: net,
-      rate_id: 1,
+      rate_id: payload.rate_id,
       verification_status: 'Verified',
       leaf_quality: formData.leaf_quality,
       verified_by: user?.name || 'Chaminda Rathnayake'
@@ -317,7 +317,7 @@ export default function CollectionPage({ user }) {
       <Notification msg={notification} onClose={() => setNotification('')} />
 
       {/* Top Header */}
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 28 }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 28, gap: 14, flexWrap: 'wrap' }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
           <div style={{ background: 'linear-gradient(135deg, #059669 0%, #10b981 100%)', borderRadius: 12, padding: '10px 12px', display: 'flex', boxShadow: '0 4px 12px rgba(16, 185, 129, 0.25)' }}>
             <Leaf size={24} color="#ffffff" />
@@ -400,7 +400,7 @@ export default function CollectionPage({ user }) {
 
       {/* Navigation Tabs for Collection Officer */}
       {!isSupplier && (
-        <div style={{ display: 'flex', gap: 8, borderBottom: '2px solid var(--border-color)', marginBottom: 24 }}>
+        <div style={{ display: 'flex', gap: 8, borderBottom: '2px solid var(--border-color)', marginBottom: 24, flexWrap: 'wrap', paddingBottom: 8 }}>
           <button
             className={`tab-nav-btn ${activeTab === 'records' ? 'active' : ''}`}
             onClick={() => setActiveTab('records')}
@@ -441,7 +441,7 @@ export default function CollectionPage({ user }) {
         <div>
           {/* Filter Bar */}
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16, gap: 12, flexWrap: 'wrap' }}>
-            <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
+            <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap', flex: '1 1 300px' }}>
               <div style={{ position: 'relative' }}>
                 <Search size={15} style={{ position: 'absolute', left: 10, top: '50%', transform: 'translateY(-50%)', color: 'var(--text-secondary)' }} />
                 <input
@@ -605,6 +605,7 @@ export default function CollectionPage({ user }) {
 
           {/* Verification Table */}
           <div className="content-card" style={{ padding: 0, overflow: 'hidden' }}>
+            <div style={{ overflowX: 'auto' }}>
             <table style={{ width: '100%', borderCollapse: 'collapse' }}>
               <thead>
                 <tr style={{ background: 'var(--table-header-bg)', borderBottom: '2px solid var(--border-color)' }}>
@@ -675,6 +676,7 @@ export default function CollectionPage({ user }) {
                 })}
               </tbody>
             </table>
+            </div>
           </div>
         </div>
       )}
@@ -684,7 +686,7 @@ export default function CollectionPage({ user }) {
         <div>
           {/* Toolbar */}
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16, gap: 12, flexWrap: 'wrap' }}>
-            <div style={{ display: 'flex', gap: 10 }}>
+            <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', flex: '1 1 300px' }}>
               <div style={{ position: 'relative' }}>
                 <Search size={15} style={{ position: 'absolute', left: 10, top: '50%', transform: 'translateY(-50%)', color: 'var(--text-secondary)' }} />
                 <input
@@ -768,8 +770,8 @@ export default function CollectionPage({ user }) {
       {activeTab === 'schedules' && (
         <div>
           {/* Toolbar */}
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
-            <div style={{ position: 'relative', width: 280 }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16, gap: 12, flexWrap: 'wrap' }}>
+            <div style={{ position: 'relative', width: 280, maxWidth: '100%', flex: '1 1 220px' }}>
               <Search size={15} style={{ position: 'absolute', left: 10, top: '50%', transform: 'translateY(-50%)', color: 'var(--text-secondary)' }} />
               <input
                 className="input-field"
@@ -786,6 +788,7 @@ export default function CollectionPage({ user }) {
 
           {/* Schedule Table */}
           <div className="content-card" style={{ padding: 0, overflow: 'hidden' }}>
+            <div style={{ overflowX: 'auto' }}>
             <table style={{ width: '100%', borderCollapse: 'collapse' }}>
               <thead>
                 <tr style={{ background: 'var(--table-header-bg)', borderBottom: '2px solid var(--border-color)' }}>
@@ -823,6 +826,7 @@ export default function CollectionPage({ user }) {
                 ))}
               </tbody>
             </table>
+            </div>
           </div>
         </div>
       )}
