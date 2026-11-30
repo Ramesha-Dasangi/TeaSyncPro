@@ -1,4 +1,4 @@
-import React, { useMemo, useState, useEffect } from 'react';
+import React, { useMemo, useState, useEffect, useCallback } from 'react';
 import {
   AreaChart, Area, BarChart, Bar, PieChart, Pie, Cell,
   XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Legend
@@ -7,10 +7,6 @@ import {
   Leaf, Factory, TrendingUp, TrendingDown, AlertTriangle,
   Package, DollarSign, Users, CheckCircle, Clock, ChevronRight, BarChart2
 } from 'lucide-react';
-import {
-  TEA_COLLECTIONS, PRODUCTION_BATCHES, PRODUCTION_STAGE_LOGS,
-  FINISHED_OUTPUTS, DAILY_LEAF_RATES, SUPPLIERS, PRODUCTION_STAGES, TEA_GRADES
-} from '../data/mockData';
 import { api } from '../services/api';
 
 // Compute daily totals for last 7 days from live collections
@@ -25,15 +21,15 @@ const buildDailyChartData = (collectionsList, suppliersList) => {
     const dayLabel = d.toLocaleDateString('en-US', { weekday: 'short', day: 'numeric' });
     const dayCols = collectionsList.filter(c => c.date === dateStr);
     const internal = dayCols.filter(c => {
-      const s = suppliersList.find(sup => sup.supplier_id === c.supplier_id);
+      const s = suppliersList.find(sup => Number(sup.supplier_id) === Number(c.supplier_id));
       const type = c.supplier_type || s?.supplier_type;
       return type === 'Internal Plucker';
-    }).reduce((sum, c) => sum + (c.net_weight || 0), 0);
+    }).reduce((sum, c) => sum + (Number(c.net_weight) || 0), 0);
     const external = dayCols.filter(c => {
-      const s = suppliersList.find(sup => sup.supplier_id === c.supplier_id);
+      const s = suppliersList.find(sup => Number(sup.supplier_id) === Number(c.supplier_id));
       const type = c.supplier_type || s?.supplier_type;
-      return type === 'Commercial';
-    }).reduce((sum, c) => sum + (c.net_weight || 0), 0);
+      return type === 'Commercial' || type === 'Smallholder';
+    }).reduce((sum, c) => sum + (Number(c.net_weight) || 0), 0);
     days.push({ day: dayLabel, internal: Math.round(internal), external: Math.round(external), total: Math.round(internal + external) });
   }
   return days;
@@ -157,33 +153,53 @@ export default function Dashboard() {
   const [teaGrades, setTeaGrades] = useState([]);
   const [rates, setRates] = useState([]);
 
-  useEffect(() => {
-    // Load real data from DB API with mockData fallback
-    api.getDashboardSummary().then(d => { if (d) setDbSummary(d); });
-    api.getCollections().then(d => { setCollections(d && d.length ? d : TEA_COLLECTIONS); });
-    api.getSuppliers().then(d => { setSuppliers(d && d.length ? d : SUPPLIERS); });
-    api.getBatches().then(d => { setBatches(d && d.length ? d : PRODUCTION_BATCHES); });
-    api.getProductionStages().then(d => { setStages(d && d.length ? d : PRODUCTION_STAGES); });
-    api.getStageLogs().then(d => { setStageLogs(d && d.length ? d : PRODUCTION_STAGE_LOGS); });
-    api.getFinishedOutputs().then(d => { setFinishedOutputs(d && d.length ? d : FINISHED_OUTPUTS); });
-    api.getTeaGrades().then(d => { setTeaGrades(d && d.length ? d : TEA_GRADES); });
-    api.getRates().then(d => { setRates(d && d.length ? d : DAILY_LEAF_RATES); });
+  const loadDashboard = useCallback(async () => {
+    const [sum, cols, sups, bats, stgs, logs, outs, gds, rts] = await Promise.all([
+      api.getDashboardSummary(),
+      api.getCollections(),
+      api.getSuppliers(),
+      api.getBatches(),
+      api.getProductionStages(),
+      api.getStageLogs(),
+      api.getFinishedOutputs(),
+      api.getTeaGrades(),
+      api.getRates(),
+    ]);
+    if (sum) setDbSummary(sum);
+    setCollections(Array.isArray(cols) ? cols : []);
+    setSuppliers(Array.isArray(sups) ? sups : []);
+    setBatches(Array.isArray(bats) ? bats : []);
+    setStages(Array.isArray(stgs) ? stgs : []);
+    setStageLogs(Array.isArray(logs) ? logs : []);
+    setFinishedOutputs(Array.isArray(outs) ? outs : []);
+    setTeaGrades(Array.isArray(gds) ? gds : []);
+    setRates(Array.isArray(rts) ? rts : []);
   }, []);
 
+  useEffect(() => {
+    loadDashboard();
+    const handler = () => loadDashboard();
+    window.addEventListener('teasync:data-changed', handler);
+    return () => window.removeEventListener('teasync:data-changed', handler);
+  }, [loadDashboard]);
+
   const todayStr = new Date().toISOString().split('T')[0];
-  const latestColDate = collections.map(c => c.date).filter(Boolean).sort().pop() || todayStr;
-  const todayCollections = collections.filter(c => c.date === todayStr || c.date === latestColDate);
-  const todayGross = todayCollections.reduce((s, c) => s + (c.gross_weight || 0), 0);
-  const todayNet = todayCollections.reduce((s, c) => s + (c.net_weight || 0), 0);
-  const todayDeduction = todayCollections.reduce((s, c) => s + (c.water_deduction_kg || 0), 0);
-  const currentRate = dbSummary?.currentRate || rates[0]?.rate_per_kg || DAILY_LEAF_RATES[0].rate_per_kg;
+  const latestColDate = collections.map(c => String(c.date || '').slice(0, 10)).filter(Boolean).sort().pop() || todayStr;
+  const todayCollections = collections.filter(c => {
+    const d = String(c.date || '').slice(0, 10);
+    return d === todayStr || d === latestColDate;
+  });
+  const todayGross = todayCollections.reduce((s, c) => s + (Number(c.gross_weight) || 0), 0);
+  const todayNet = todayCollections.reduce((s, c) => s + (Number(c.net_weight) || 0), 0);
+  const todayDeduction = todayCollections.reduce((s, c) => s + (Number(c.water_deduction_kg) || 0) + (Number(c.bag_deduction_kg) || 0), 0);
+  const currentRate = Number(dbSummary?.currentRate || rates[0]?.rate_per_kg || 0);
   const estimatedPayout = todayNet * currentRate;
   const activeBatches = dbSummary?.batchStats?.active_batches ?? batches.filter(b => b.batch_status === 'In Progress').length;
   const todayBatch = batches.find(b => b.batch_status === 'In Progress') || batches[0] || null;
 
-  const totalFinished = finishedOutputs.reduce((s, f) => s + (f.net_weight_kg ?? f.quantity ?? 0), 0);
-  const totalBatchInput = batches.reduce((s, b) => s + (b.input_qty || 0), 0) || 1316;
-  const factoryYieldPct = totalBatchInput > 0 ? ((totalFinished / totalBatchInput) * 100).toFixed(1) : '23.2';
+  const totalFinished = finishedOutputs.reduce((s, f) => s + (Number(f.net_weight_kg ?? f.quantity) || 0), 0);
+  const totalBatchInput = batches.reduce((s, b) => s + (Number(b.input_qty) || 0), 0);
+  const factoryYieldPct = totalBatchInput > 0 ? ((totalFinished / totalBatchInput) * 100).toFixed(1) : '0.0';
 
   const dailyData = useMemo(() => buildDailyChartData(collections, suppliers), [collections, suppliers]);
   const stageLossData = useMemo(() => buildStageLossData(stageLogs, stages), [stageLogs, stages]);
@@ -215,7 +231,7 @@ export default function Dashboard() {
             <div className="metric-icon amber"><Factory size={20} /></div>
           </div>
           <div className="metric-change neutral">
-            Water deduction: {todayDeduction.toFixed(1)} kg ({todayGross > 0 ? ((todayDeduction / todayGross) * 100).toFixed(1) : '0.0'}%)
+            Water &amp; Bag deduction: {todayDeduction.toFixed(1)} kg ({todayGross > 0 ? ((todayDeduction / todayGross) * 100).toFixed(1) : '0.0'}%)
           </div>
         </div>
 
@@ -228,7 +244,7 @@ export default function Dashboard() {
             <div className="metric-icon blue"><Clock size={20} /></div>
           </div>
           <div className="metric-change neutral">
-            {batches.filter(b => b.batch_status === 'Completed').length} completed this week
+            {batches.filter(b => b.batch_status === 'Completed').length} completed total
           </div>
         </div>
 

@@ -26,30 +26,58 @@ import { api } from './services/api';
 
 const PAGE_ROLES = {
   dashboard: [ROLES.ADMIN, ROLES.FACTORY_MANAGER, ROLES.INVENTORY_OFFICER],
-  aeration: [ROLES.ADMIN, ROLES.FACTORY_MANAGER, ROLES.AERATION_OFFICER],
-  rolling: [ROLES.ADMIN, ROLES.FACTORY_MANAGER, ROLES.ROLLING_OFFICER, ROLES.AERATION_OFFICER],
-  withering: [ROLES.ADMIN, ROLES.FACTORY_MANAGER, ROLES.WITHERING_OFFICER, ROLES.ROLLING_OFFICER],
-  drying: [ROLES.ADMIN, ROLES.FACTORY_MANAGER, ROLES.DRYING_OFFICER],
-  collection: [ROLES.ADMIN, ROLES.FACTORY_MANAGER, ROLES.COLLECTION_OFFICER, ROLES.SUPPLIER, ROLES.INVENTORY_OFFICER],
-  production: [ROLES.ADMIN, ROLES.FACTORY_MANAGER, ROLES.WITHERING_OFFICER, ROLES.ROLLING_OFFICER, ROLES.AERATION_OFFICER, ROLES.DRYING_OFFICER, ROLES.INVENTORY_OFFICER],
-  grading: [ROLES.ADMIN, ROLES.FACTORY_MANAGER, ROLES.GRADING_OFFICER, ROLES.PACKAGING_OFFICER, ROLES.INVENTORY_OFFICER],
-  packaging: [ROLES.ADMIN, ROLES.FACTORY_MANAGER, ROLES.PACKAGING_OFFICER],
-  inventory: [ROLES.ADMIN, ROLES.FACTORY_MANAGER, ROLES.INVENTORY_OFFICER],
+  aeration: [ROLES.FACTORY_MANAGER, ROLES.AERATION_OFFICER],
+  rolling: [ROLES.FACTORY_MANAGER, ROLES.ROLLING_OFFICER, ROLES.AERATION_OFFICER],
+  withering: [ROLES.FACTORY_MANAGER, ROLES.WITHERING_OFFICER, ROLES.ROLLING_OFFICER],
+  drying: [ROLES.FACTORY_MANAGER, ROLES.DRYING_OFFICER, ROLES.GRADING_OFFICER],
+  collection: [ROLES.ADMIN, ROLES.FACTORY_MANAGER, ROLES.COLLECTION_OFFICER, ROLES.SUPPLIER],
+  production: [ROLES.ADMIN, ROLES.FACTORY_MANAGER, ROLES.WITHERING_OFFICER, ROLES.ROLLING_OFFICER, ROLES.AERATION_OFFICER, ROLES.DRYING_OFFICER, ROLES.GRADING_OFFICER, ROLES.INVENTORY_OFFICER],
+  grading: [ROLES.FACTORY_MANAGER, ROLES.GRADING_OFFICER, ROLES.PACKAGING_OFFICER],
+  packaging: [ROLES.FACTORY_MANAGER, ROLES.PACKAGING_OFFICER],
+  inventory: [ROLES.FACTORY_MANAGER, ROLES.INVENTORY_OFFICER],
+  inventory_stock: [ROLES.INVENTORY_OFFICER],
+  inventory_inputs: [ROLES.INVENTORY_OFFICER],
   suppliers: [ROLES.ADMIN, ROLES.FACTORY_MANAGER, ROLES.FINANCE_OFFICER, ROLES.COLLECTION_OFFICER],
   employees: [ROLES.ADMIN, ROLES.FACTORY_MANAGER],
-  finance: [ROLES.ADMIN, ROLES.FACTORY_MANAGER, ROLES.FINANCE_OFFICER],
-  reports: [ROLES.ADMIN, ROLES.FACTORY_MANAGER, ROLES.FINANCE_OFFICER, ROLES.GRADING_OFFICER],
+  finance: [ROLES.FACTORY_MANAGER, ROLES.FINANCE_OFFICER],
+  reports: [ROLES.FACTORY_MANAGER, ROLES.FINANCE_OFFICER],
   admin: [ROLES.ADMIN],
+  admin_schedules: [ROLES.ADMIN],
+  admin_rates: [ROLES.ADMIN],
+  admin_grades: [ROLES.ADMIN],
+  admin_reports: [ROLES.ADMIN],
   settings: [ROLES.ADMIN],
   supplier_profile: [ROLES.SUPPLIER],
   supplier_payments: [ROLES.SUPPLIER],
 };
 
+const USER_KEY = 'teasync_user';
+const PAGE_KEY = 'teasync_page';
+
+function getStoredUser() {
+  try {
+    const raw = window.sessionStorage.getItem(USER_KEY);
+    const token = window.sessionStorage.getItem('teasync_token');
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    return parsed && (token || parsed.username) ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
 function App() {
-  // view controls which screen is shown: 'landing' | 'login' | 'register' | 'app'
-  const [view, setView] = useState('landing');
-  const [user, setUser] = useState(null);
-  const [currentPage, setCurrentPage] = useState('dashboard');
+  // Restore authenticated session across browser refresh (F5) using sessionStorage
+  const [user, setUser] = useState(() => getStoredUser());
+  const [view, setView] = useState(() => (getStoredUser() ? 'app' : 'landing'));
+  const [currentPage, setCurrentPage] = useState(() => {
+    const stored = getStoredUser();
+    const saved = typeof window !== 'undefined' ? window.sessionStorage.getItem(PAGE_KEY) : null;
+    if (saved && stored?.role && PAGE_ROLES[saved]?.includes(stored.role)) {
+      return saved;
+    }
+    return 'dashboard';
+  });
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [theme, setTheme] = useState(() => {
     return localStorage.getItem('teasync_theme') || 'light';
@@ -66,7 +94,6 @@ function App() {
 
   // set landing page based on assigned user role
   const handleLogin = (loggedInUser) => {
-    setUser(loggedInUser);
     const roleDefaults = {
       [ROLES.ADMIN]: 'dashboard',
       [ROLES.FACTORY_MANAGER]: 'dashboard',
@@ -81,16 +108,29 @@ function App() {
       [ROLES.COLLECTION_OFFICER]: 'collection',
       [ROLES.SUPPLIER]: 'collection',
     };
-    setCurrentPage(roleDefaults[loggedInUser.role] || 'dashboard');
+    const defaultPage = roleDefaults[loggedInUser.role] || 'dashboard';
+    window.sessionStorage.setItem(USER_KEY, JSON.stringify(loggedInUser));
+    window.sessionStorage.setItem(PAGE_KEY, defaultPage);
+    setUser(loggedInUser);
+    setCurrentPage(defaultPage);
     setView('app');
   };
 
   // clear session - go back to landing page
   const handleLogout = () => {
     api.logout();
+    window.sessionStorage.removeItem(USER_KEY);
+    window.sessionStorage.removeItem(PAGE_KEY);
+    window.sessionStorage.removeItem('teasync_admin_tab');
     setUser(null);
     setCurrentPage('dashboard');
     setView('landing');
+  };
+
+  const navigateTo = (page) => {
+    window.sessionStorage.setItem(PAGE_KEY, page);
+    setCurrentPage(page);
+    setMobileMenuOpen(false);
   };
 
   // show landing page first
@@ -139,39 +179,57 @@ function App() {
       case 'dashboard':
         return <Dashboard />;
       case 'reports':
-        return <ReportsPage />;
+        return <ReportsPage user={user} />;
       case 'collection':
         return <CollectionPage user={user} />;
       case 'withering':
-        return <WitheringPage user={user} onNavigate={setCurrentPage} />;
+        return <WitheringPage user={user} onNavigate={navigateTo} />;
       case 'rolling':
-        return <RollingPage user={user} onNavigate={setCurrentPage} />;
+        return <RollingPage user={user} onNavigate={navigateTo} />;
       case 'aeration':
-        return <AerationPage user={user} onNavigate={setCurrentPage} />;
+        return <AerationPage user={user} onNavigate={navigateTo} />;
       case 'drying':
-        return <DryingPage user={user} onNavigate={setCurrentPage} />;
+        return <DryingPage user={user} onNavigate={navigateTo} />;
       case 'supplier_profile':
         return <SupplierProfilePage user={user} onLogout={handleLogout} />;
       case 'supplier_payments':
         return <SupplierPaymentsPage user={user} />;
       case 'production':
-        return <ProductionPage />;
+        return <ProductionPage user={user} />;
       case 'grading':
-        return <GradingPage />;
+        return <GradingPage user={user} />;
       case 'packaging':
-        return <PackagingPage user={user} onNavigate={setCurrentPage} />;
+        return <PackagingPage user={user} onNavigate={navigateTo} />;
       case 'inventory':
-        return <InventoryPage />;
+        return (
+          <InventoryPage
+            initialTab={user?.role === ROLES.INVENTORY_OFFICER ? 'overview' : 'stock'}
+            singleSection={user?.role === ROLES.INVENTORY_OFFICER}
+            onNavigate={navigateTo}
+          />
+        );
+      case 'inventory_stock':
+        return <InventoryPage initialTab="stock" singleSection onNavigate={navigateTo} />;
+      case 'inventory_inputs':
+        return <InventoryPage initialTab="inputs" singleSection onNavigate={navigateTo} />;
       case 'admin':
-        return <AdminPage user={user} initialTab="users" onNavigate={setCurrentPage} />;
+        return <AdminPage user={user} initialTab="users" singleSection onNavigate={navigateTo} />;
       case 'suppliers':
-        return <AdminPage user={user} initialTab="suppliers" onNavigate={setCurrentPage} />;
+        return <AdminPage user={user} initialTab="suppliers" singleSection onNavigate={navigateTo} />;
       case 'employees':
-        return <AdminPage user={user} initialTab="employees" onNavigate={setCurrentPage} />;
+        return <AdminPage user={user} initialTab="employees" singleSection onNavigate={navigateTo} />;
+      case 'admin_schedules':
+        return <AdminPage user={user} initialTab="schedules" singleSection onNavigate={navigateTo} />;
+      case 'admin_rates':
+        return <AdminPage user={user} initialTab="rates" singleSection onNavigate={navigateTo} />;
+      case 'admin_grades':
+        return <AdminPage user={user} initialTab="grades" singleSection onNavigate={navigateTo} />;
+      case 'admin_reports':
+        return <AdminPage user={user} initialTab="reports" singleSection onNavigate={navigateTo} />;
       case 'finance':
-        return <FinancePage user={user} onNavigate={setCurrentPage} />;
+        return <FinancePage user={user} onNavigate={navigateTo} />;
       case 'settings':
-        return <AdminPage user={user} initialTab="settings" onNavigate={setCurrentPage} />;
+        return <AdminPage user={user} initialTab="settings" singleSection onNavigate={navigateTo} />;
       default:
         return <Dashboard />;
     }
@@ -182,10 +240,7 @@ function App() {
       {/* sidebar navigation */}
       <Sidebar
         currentPage={currentPage}
-        onNavigate={(page) => {
-          setCurrentPage(page);
-          setMobileMenuOpen(false);
-        }}
+        onNavigate={navigateTo}
         user={user}
         onLogout={() => {
           setMobileMenuOpen(false);
@@ -201,7 +256,7 @@ function App() {
           user={user}
           theme={theme}
           onToggleTheme={toggleTheme}
-          onNavigate={setCurrentPage}
+          onNavigate={navigateTo}
           onToggleMenu={() => setMobileMenuOpen(prev => !prev)}
         />
         {/* page content container */}

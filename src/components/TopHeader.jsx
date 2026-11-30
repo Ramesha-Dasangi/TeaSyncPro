@@ -1,7 +1,6 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { Bell, RefreshCw, Sun, Moon, X, CheckCircle, AlertCircle, Info, CheckCheck, Menu } from 'lucide-react';
 import { api } from '../services/api';
-import { PRODUCTION_BATCHES, SUPPLIER_PAYMENTS, TEA_COLLECTIONS } from '../data/mockData';
 
 const PAGE_TITLES = {
   dashboard:         { title: 'Dashboard',              subtitle: 'Estate-wide operations overview' },
@@ -13,15 +12,21 @@ const PAGE_TITLES = {
   production:        { title: 'Production Batches',      subtitle: 'Factory batch processing tracker' },
   grading:           { title: 'Grading & Packaging',     subtitle: 'Finished tea grading & stock' },
   packaging:         { title: 'Packaging Records',       subtitle: 'Lot packing & QR traceability labels' },
-  inventory:         { title: 'Inventory',               subtitle: 'Stock management & warehouse' },
+  inventory:         { title: 'Inventory',               subtitle: 'Warehouse grade distribution, low-stock alerts & sales stockouts' },
+  inventory_stock:   { title: 'Stock Management',        subtitle: 'View, add & update graded tea stock lots' },
+  inventory_inputs:  { title: 'Factory Inputs',          subtitle: 'Enter green leaf input weights & deductions' },
   suppliers:         { title: 'Suppliers',               subtitle: 'Supplier management & payment history' },
   employees:         { title: 'Employees',               subtitle: 'Staff management & attendance' },
   finance:           { title: 'Finance & Payments',      subtitle: 'Payment processing & leaf rates' },
   reports:           { title: 'Reports & Analytics',     subtitle: 'Generate, filter & export reports' },
   supplier_profile:  { title: 'My Supplier Profile',     subtitle: 'Estate membership, contact details & banking' },
   supplier_payments: { title: 'My Payment History',      subtitle: 'Verified leaf supply vouchers & settlement status' },
-  settings:          { title: 'Settings',                subtitle: 'System configuration' },
-  admin:             { title: 'Administration',          subtitle: 'Manage users, suppliers, schedules & system' },
+  settings:          { title: 'System Settings',        subtitle: 'Factory preferences, alerts & security policy' },
+  admin:             { title: 'Users & Roles',          subtitle: 'Manage system accounts, RBAC roles & active status' },
+  admin_schedules:   { title: 'Collection Schedules',   subtitle: 'Manage daily leaf collection routes & vehicles' },
+  admin_rates:       { title: 'Daily Leaf Rates',       subtitle: 'Manage daily green leaf buying rates (LKR/kg)' },
+  admin_grades:      { title: 'Tea Grades',             subtitle: 'Manage commercial tea grade definitions' },
+  admin_reports:     { title: 'System Reports',         subtitle: 'Live database reports, statistics & anomaly audit' },
 };
 
 const typeIcon = { success: CheckCircle, warning: AlertCircle, info: Info };
@@ -57,44 +62,8 @@ function saveNotifPrefs(user, prefs) {
   }
 }
 
-function buildOfflineFallbackNotifications(user) {
-  const items = [];
-  if (user?.role === 'Supplier') {
-    const supId = user?.supplier_id || 1;
-    SUPPLIER_PAYMENTS.filter(p => p.supplier_id === supId).slice(0, 3).forEach(p => {
-      items.push({
-        id: `pay-${p.payment_id}-${p.payment_status}`,
-        type: p.payment_status === 'Pending' ? 'warning' : 'success',
-        title: `${p.payment_status === 'Pending' ? 'Pending Payment' : 'Payment Settled'}: ${p.invoice_no}`,
-        body: `Rs. ${Number(p.net_payable || 0).toLocaleString()} (${p.total_leaf_kg} kg leaf).`,
-        time: p.pay_date,
-        page: 'supplier_payments',
-      });
-    });
-    TEA_COLLECTIONS.filter(c => c.supplier_id === supId).slice(0, 3).forEach(c => {
-      items.push({
-        id: `col-${c.collection_id}`,
-        type: 'info',
-        title: `Leaf Intake: ${c.slip_no}`,
-        body: `${c.net_weight} kg net leaf received.`,
-        time: `${c.date} ${c.time}`,
-        page: 'collection',
-      });
-    });
-    return items;
-  }
-
-  PRODUCTION_BATCHES.slice(0, 2).forEach(b => {
-    items.push({
-      id: `batch-${b.batch_id}-${b.batch_status}`,
-      type: b.batch_status === 'Completed' ? 'success' : 'info',
-      title: `Batch ${b.batch_code} ${b.batch_status}`,
-      body: `${b.input_qty} kg green leaf input.`,
-      time: b.prod_date,
-      page: 'production',
-    });
-  });
-  return items;
+function buildOfflineFallbackNotifications() {
+  return [];
 }
 
 export default function TopHeader({ currentPage, user, theme, onToggleTheme, onNavigate, onToggleMenu }) {
