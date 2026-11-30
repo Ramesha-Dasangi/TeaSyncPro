@@ -1,13 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { Leaf, User, Lock, Eye, EyeOff, ShieldCheck, ArrowLeft, Sun, Moon, Mail, KeyRound, CheckCircle2 } from 'lucide-react';
-import { USERS } from '../data/mockData';
 import { api } from '../services/api';
-
-async function sha256Hex(value) {
-  const bytes = new TextEncoder().encode(value);
-  const digest = await window.crypto.subtle.digest('SHA-256', bytes);
-  return Array.from(new Uint8Array(digest)).map(b => b.toString(16).padStart(2, '0')).join('');
-}
 
 export default function LoginPage({ onLogin, onBack, theme, onToggleTheme, onRegister }) {
   const [username, setUsername] = useState('');
@@ -43,22 +36,8 @@ export default function LoginPage({ onLogin, onBack, theme, onToggleTheme, onReg
       onLogin(authResult.user);
       return;
     }
-    if (authResult?.error) {
-      setError(authResult.error);
-      setLoading(false);
-      return;
-    }
-
-    // Fallback when API server is offline
-    const passwordHash = await sha256Hex(password);
-    const user = USERS.find(u => u.username === username && u.password_sha256 === passwordHash);
-    if (user) {
-      const { password_sha256: _ignored, ...safeUser } = user;
-      onLogin(safeUser);
-    } else {
-      setError('Invalid username or password. Please try again.');
-      setLoading(false);
-    }
+    setError(authResult?.error || 'Invalid username or password. Please try again.');
+    setLoading(false);
   };
 
   const openForgotPassword = () => {
