@@ -218,7 +218,7 @@ router.post('/reset-password', rateLimitLogin, async (req, res) => {
 });
 
 // GET /api/auth/users
-router.get('/users', requireAuth, requireRole('Administrator', 'Factory Manager'), async (req, res) => {
+router.get('/users', requireAuth, requireRole('Administrator'), async (req, res) => {
   try {
     const users = await query(`
       SELECT
@@ -234,6 +234,125 @@ router.get('/users', requireAuth, requireRole('Administrator', 'Factory Manager'
       ORDER BY u.user_id ASC
     `);
     res.json(users);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// POST /api/auth/users — Admin creates a new system user with role & optional employee link
+router.post('/users', requireAuth, requireRole('Administrator'), async (req, res) => {
+  try {
+    const { username, password, role, email = null, status = 'Active', employee_id = null } = req.body || {};
+    if (!username?.trim() || !password || !role?.trim()) {
+      return res.status(400).json({ error: 'Username, password, and role are required.' });
+    }
+    if (password.length < 6) {
+      return res.status(400).json({ error: 'Password must be at least 6 characters.' });
+    }
+
+    const cleanUsername = username.trim();
+    const existing = await getOne('SELECT user_id FROM user WHERE username = ?', [cleanUsername]);
+    if (existing) {
+      return res.status(409).json({ error: 'Username already exists.' });
+    }
+
+    let empId = employee_id !== null && employee_id !== '' ? Number(employee_id) : null;
+    if (empId !== null) {
+      const empTaken = await getOne('SELECT user_id FROM user WHERE employee_id = ?', [empId]);
+      if (empTaken) {
+        return res.status(409).json({ error: `Employee ID #${empId} is already assigned to another user account.` });
+      }
+    } else if (role.trim() !== 'Supplier') {
+      const empInsert = await execute(
+        'INSERT INTO employee (name, phone, status, join_date) VALUES (?, ?, ?, ?)',
+        [cleanUsername, '0770000000', status || 'Active', new Date().toISOString().slice(0, 10)]
+      );
+      empId = empInsert.lastInsertRowid;
+    }
+
+    const passwordHash = createScryptHash(password);
+    const result = await execute(
+      'INSERT INTO user (username, email, password_hash, role, status, employee_id) VALUES (?, ?, ?, ?, ?, ?)',
+      [cleanUsername, email?.trim() || null, passwordHash, role.trim(), status || 'Active', empId]
+    );
+
+    const created = await getOne(`
+      SELECT u.user_id, u.username, u.email, u.role, u.status, u.employee_id, COALESCE(e.name, u.username) AS name
+      FROM user u
+      LEFT JOIN employee e ON u.employee_id = e.employee_id
+      WHERE u.user_id = ?
+    `, [result.lastInsertRowid]);
+    res.status(201).json(created);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// PUT /api/auth/users/:id — Admin updates role, status (Active/Inactive), profile, or password
+router.put('/users/:id', requireAuth, requireRole('Administrator'), async (req, res) => {
+  try {
+    const userId = Number(req.params.id);
+    const existingUser = await getOne('SELECT * FROM user WHERE user_id = ?', [userId]);
+    if (!existingUser) {
+      return res.status(404).json({ error: 'User not found.' });
+    }
+
+    const { username, password, role, email, status, employee_id } = req.body || {};
+    const nextUsername = username?.trim() || existingUser.username;
+    const nextRole = role?.trim() || existingUser.role;
+    const nextStatus = status?.trim() || existingUser.status || 'Active';
+    const nextEmail = email !== undefined ? (email?.trim() || null) : existingUser.email;
+    const nextEmpId = employee_id !== undefined
+      ? (employee_id !== null && employee_id !== '' ? Number(employee_id) : null)
+      : existingUser.employee_id;
+
+    if (nextUsername !== existingUser.username) {
+      const dupUser = await getOne('SELECT user_id FROM user WHERE username = ? AND user_id != ?', [nextUsername, userId]);
+      if (dupUser) return res.status(409).json({ error: 'Username already taken by another user.' });
+    }
+
+    if (nextEmpId !== null) {
+      const empTaken = await getOne('SELECT user_id FROM user WHERE employee_id = ? AND user_id != ?', [nextEmpId, userId]);
+      if (empTaken) return res.status(409).json({ error: `Employee ID #${nextEmpId} is already assigned to another user.` });
+    }
+
+    let nextPasswordHash = existingUser.password_hash;
+    if (password && password.trim().length > 0) {
+      if (password.trim().length < 6) {
+        return res.status(400).json({ error: 'New password must be at least 6 characters.' });
+      }
+      nextPasswordHash = createScryptHash(password);
+    }
+
+    await execute(
+      'UPDATE user SET username = ?, email = ?, password_hash = ?, role = ?, status = ?, employee_id = ? WHERE user_id = ?',
+      [nextUsername, nextEmail, nextPasswordHash, nextRole, nextStatus, nextEmpId, userId]
+    );
+
+    const updated = await getOne(`
+      SELECT u.user_id, u.username, u.email, u.role, u.status, u.employee_id, COALESCE(e.name, u.username) AS name
+      FROM user u
+      LEFT JOIN employee e ON u.employee_id = e.employee_id
+      WHERE u.user_id = ?
+    `, [userId]);
+    res.json(updated);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// DELETE /api/auth/users/:id — Admin deletes a user account
+router.delete('/users/:id', requireAuth, requireRole('Administrator'), async (req, res) => {
+  try {
+    const userId = Number(req.params.id);
+    if (req.user?.user_id === userId) {
+      return res.status(400).json({ error: 'You cannot delete the currently signed-in Administrator account.' });
+    }
+    const result = await execute('DELETE FROM user WHERE user_id = ?', [userId]);
+    if (result.affectedRows === 0) {
+      return res.status(404).json({ error: 'User not found.' });
+    }
+    res.json({ message: 'User deleted successfully', id: userId });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }

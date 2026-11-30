@@ -114,6 +114,8 @@ CREATE TABLE IF NOT EXISTS tea_collection (
   bag_deduction_kg    DECIMAL(10,2)  NOT NULL DEFAULT 0,
   net_weight          DECIMAL(10,2)  NOT NULL,
   rate_id             INT            NOT NULL,
+  verification_status VARCHAR(30)    NOT NULL DEFAULT 'Pending Verification',
+  verified_by         VARCHAR(100)   NULL,
   PRIMARY KEY (collection_id),
   FOREIGN KEY (schedule_id) REFERENCES collection_schedule(schedule_id) ON DELETE RESTRICT,
   FOREIGN KEY (supplier_id) REFERENCES supplier(supplier_id)            ON DELETE RESTRICT,
@@ -238,20 +240,31 @@ CREATE TABLE IF NOT EXISTS supplier_payment (
 -- ==========================================================
 
 INSERT INTO employee (name, phone, status, join_date) VALUES
-  ('Kamal Perera',    '0771234567', 'Active', '2018-03-15'),
-  ('Nimal Silva',     '0772345678', 'Active', '2019-05-20'),
-  ('Sunil Rajapaksa', '0773456789', 'Active', '2020-01-10'),
-  ('Amara Dissanayake','0774567890', 'Active', '2020-06-15'),
-  ('Priya Fernando',  '0775678901', 'Active', '2021-02-20'),
-  ('Ruwan Jayawardena','0776789012', 'Active', '2021-08-05');
+  ('Kamal Perera',        '0771234567', 'Active', '2018-03-15'),
+  ('Nimal Silva',         '0772345678', 'Active', '2019-05-20'),
+  ('Sunil Rajapaksa',     '0773456789', 'Active', '2020-01-10'),
+  ('Amara Dissanayake',   '0774567890', 'Active', '2020-06-15'),
+  ('Priya Fernando',      '0775678901', 'Active', '2021-02-20'),
+  ('Ruwan Jayawardena',   '0776789012', 'Active', '2021-08-05'),
+  ('Dilini Senanayake',   '0777890123', 'Active', '2022-03-10'),
+  ('Tharaka Bandara',     '0778901234', 'Active', '2022-08-15'),
+  ('Kasun Wijesinghe',    '0779012345', 'Active', '2023-01-20'),
+  ('Malini Gunasekara',   '0770123456', 'Active', '2023-04-05'),
+  ('Chaminda Rathnayake', '0711234567', 'Active', '2023-09-01');
 
 INSERT INTO user (username, email, password_hash, role, status, employee_id) VALUES
-  ('admin',     'admin@teasyncpro.lk',     '$2b$10$abcdefghijklmnopqrstuvwxyz1234567890ABCDE', 'Admin',             'Active', 1),
-  ('manager01', 'manager@teasyncpro.lk',   '$2b$10$abcdefghijklmnopqrstuvwxyz1234567890ABCDE', 'FactoryManager',    'Active', 2),
-  ('wither01',  'withering@teasyncpro.lk', '$2b$10$abcdefghijklmnopqrstuvwxyz1234567890ABCDE', 'WitheringOfficer',  'Active', 3),
-  ('rolling01', 'rolling@teasyncpro.lk',   '$2b$10$abcdefghijklmnopqrstuvwxyz1234567890ABCDE', 'RollingOfficer',    'Active', 4),
-  ('aeration01','aeration@teasyncpro.lk',  '$2b$10$abcdefghijklmnopqrstuvwxyz1234567890ABCDE', 'AerationOfficer',   'Active', 5),
-  ('drying01',  'drying@teasyncpro.lk',    '$2b$10$abcdefghijklmnopqrstuvwxyz1234567890ABCDE', 'DryingOfficer',     'Active', 6);
+  ('admin',       'admin@teasyncpro.lk',     '$2b$10$abcdefghijklmnopqrstuvwxyz1234567890ABCDE', 'Administrator',      'Active', 1),
+  ('manager01',   'manager@teasyncpro.lk',   '$2b$10$abcdefghijklmnopqrstuvwxyz1234567890ABCDE', 'Factory Manager',    'Active', 2),
+  ('wither01',    'withering@teasyncpro.lk', '$2b$10$abcdefghijklmnopqrstuvwxyz1234567890ABCDE', 'Withering Officer',  'Active', 3),
+  ('rolling01',   'rolling@teasyncpro.lk',   '$2b$10$abcdefghijklmnopqrstuvwxyz1234567890ABCDE', 'Rolling Officer',    'Active', 4),
+  ('aeration01',  'aeration@teasyncpro.lk',  '$2b$10$abcdefghijklmnopqrstuvwxyz1234567890ABCDE', 'Aeration Officer',   'Active', 5),
+  ('drying01',    'drying@teasyncpro.lk',    '$2b$10$abcdefghijklmnopqrstuvwxyz1234567890ABCDE', 'Drying Officer',     'Active', 6),
+  ('grading01',   'grading@teasync.lk',      '$2b$10$abcdefghijklmnopqrstuvwxyz1234567890ABCDE', 'Grading Officer',    'Active', 7),
+  ('packaging01', 'packaging@teasync.lk',    '$2b$10$abcdefghijklmnopqrstuvwxyz1234567890ABCDE', 'Packaging Officer',  'Active', 8),
+  ('inventory01', 'inventory@teasync.lk',    '$2b$10$abcdefghijklmnopqrstuvwxyz1234567890ABCDE', 'Inventory Officer',  'Active', 9),
+  ('finance01',   'finance@teasync.lk',      '$2b$10$abcdefghijklmnopqrstuvwxyz1234567890ABCDE', 'Finance Officer',    'Active', 10),
+  ('collect01',   'collect@teasync.lk',      '$2b$10$abcdefghijklmnopqrstuvwxyz1234567890ABCDE', 'Collection Officer', 'Active', 11),
+  ('supplier01',  'supplier@teasync.lk',     '$2b$10$abcdefghijklmnopqrstuvwxyz1234567890ABCDE', 'Supplier',           'Active', NULL);
 
 INSERT INTO supplier (name, supplier_type, phone, email, address, bank_name, bank_account, registered_date, transport_mode) VALUES
   ('Sunil Shantha',   'Smallholder', '0712345671', 'sunil@gmail.com',   'No. 45, Kandy Road, Matale',   'Bank of Ceylon',    '8901234567', '2021-01-15', 'Own Vehicle'),
