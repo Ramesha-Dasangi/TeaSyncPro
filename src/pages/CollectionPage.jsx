@@ -4,10 +4,7 @@ import {
   Scale, CheckCircle2, Receipt, Printer, X, Eye, Pencil, Trash2,
   ShieldCheck, AlertCircle, Clock, User, Award, MapPin
 } from 'lucide-react';
-import {
-  TEA_COLLECTIONS, SUPPLIERS, COLLECTION_SCHEDULES,
-  DAILY_LEAF_RATES, ROLES
-} from '../data/mockData';
+import { ROLES } from '../data/mockData';
 import api from '../services/api';
 
 const fmtDate = (d) => d ? new Date(d).toLocaleDateString('en-GB') : '—';
@@ -57,6 +54,9 @@ function FormRow({ label, children }) {
 
 export default function CollectionPage({ user }) {
   const isSupplier = user?.role === ROLES.SUPPLIER;
+  const isAdmin = user?.role === ROLES.ADMIN;
+  const isReadOnly = isSupplier || isAdmin;
+  const isScheduleReadOnly = isReadOnly || user?.role === ROLES.COLLECTION_OFFICER;
   const currentSupplierId = user?.supplier_id || 1;
 
   // Active Tab for Collection Officer / Admin
@@ -78,22 +78,36 @@ export default function CollectionPage({ user }) {
           api.getRates()
         ]);
         if (!active) return;
-        setCollections((dbCollections || TEA_COLLECTIONS).map((c, i) => ({
+        const colsList = Array.isArray(dbCollections) ? dbCollections : [];
+        const schedsList = Array.isArray(dbSchedules) ? dbSchedules : [];
+        const supsList = Array.isArray(dbSuppliers) ? dbSuppliers : [];
+        const ratesList = (Array.isArray(dbRates) ? dbRates : []).sort((a, b) => new Date(b.effective_date) - new Date(a.effective_date));
+        setCollections(colsList.map((c) => ({
           ...c,
-          verification_status: c.verification_status || (i % 3 === 0 ? 'Verified' : 'Pending Verification'),
+          verification_status: c.verification_status || 'Pending Verification',
           leaf_quality: c.leaf_quality || 'Standard Green Leaf',
-          verified_by: c.verified_by || (user?.name || 'Chaminda Rathnayake')
+          verified_by: c.verified_by || (user?.name || 'Collection Officer')
         })));
-        setSchedules(dbSchedules || COLLECTION_SCHEDULES);
-        setSuppliersList(dbSuppliers || SUPPLIERS);
-        if (dbRates && dbRates.length > 0) setRates(dbRates);
+        setSchedules(schedsList);
+        setSuppliersList(supsList);
+        setRates(ratesList);
+        setFormData(prev => ({
+          ...prev,
+          supplier_id: isSupplier ? currentSupplierId : (supsList[0]?.supplier_id || prev.supplier_id),
+          schedule_id: schedsList[0]?.schedule_id || prev.schedule_id
+        }));
       } catch (err) {
-        console.warn('API fetch fallback to local state:', err);
+        console.warn('Database fetch failed:', err);
       }
     }
     loadData();
-    return () => { active = false; };
-  }, [user]);
+    const handler = () => loadData();
+    window.addEventListener('teasync:data-changed', handler);
+    return () => {
+      active = false;
+      window.removeEventListener('teasync:data-changed', handler);
+    };
+  }, [user, isSupplier, currentSupplierId]);
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedRoute, setSelectedRoute] = useState('ALL');
   const [showAddModal, setShowAddModal] = useState(false);
@@ -113,7 +127,7 @@ export default function CollectionPage({ user }) {
 
   // ─── STATE 3: SUPPLIERS & RATES ──────────────────────────────────────────
   const [suppliersList, setSuppliersList] = useState([]);
-  const [rates, setRates] = useState(DAILY_LEAF_RATES);
+  const [rates, setRates] = useState([]);
   const [supplierSearch, setSupplierSearch] = useState('');
   const [supplierTypeFilter, setSupplierTypeFilter] = useState('ALL');
 
@@ -123,10 +137,11 @@ export default function CollectionPage({ user }) {
     schedule_id: 1,
     gross_weight: 450,
     water_deduction_kg: 36,
+    bag_deduction_kg: 4,
     leaf_quality: 'Tender Two Leaves & Bud'
   });
 
-  const currentRate = rates[0]?.rate_per_kg || DAILY_LEAF_RATES[0]?.rate_per_kg || 148.50;
+  const currentRate = rates[0]?.rate_per_kg || 0;
 
   const notify = (msg) => {
     setNotification(msg);
@@ -140,10 +155,10 @@ export default function CollectionPage({ user }) {
   // ─── CRUD 1: ADD COLLECTION RECORD ───────────────────────────────────────
   const handleAddCollection = async (e) => {
     e.preventDefault();
-    const gross = parseFloat(formData.gross_weight);
-    const deduction = parseFloat(formData.water_deduction_kg);
-    const net = Math.max(0, gross - deduction);
-    const newId = Math.max(...collections.map(c => c.collection_id), 0) + 1;
+    const gross = parseFloat(formData.gross_weight) || 0;
+    const deduction = parseFloat(formData.water_deduction_kg) || 0;
+    const bagDeduction = parseFloat(formData.bag_deduction_kg) || 0;
+    const net = Math.max(0, gross - deduction - bagDeduction);
 
     const payload = {
       schedule_id: parseInt(formData.schedule_id),
@@ -152,33 +167,24 @@ export default function CollectionPage({ user }) {
       time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
       gross_weight: gross,
       water_deduction_kg: deduction,
-      bag_deduction_kg: 0,
-      rate_id: rates[0]?.rate_id || 1
+      bag_deduction_kg: bagDeduction,
+      rate_id: rates[0]?.rate_id || 1,
+      verification_status: 'Verified',
+      verified_by: user?.name || 'Collection Officer'
     };
 
-    // Save to Database via REST API
-    let savedRecord = null;
-    try {
-      savedRecord = await api.createCollection(payload);
-    } catch (err) {
-      console.warn('Could not save to DB API, using local memory:', err);
+    const savedRecord = await api.createCollection(payload);
+    if (!savedRecord || savedRecord.__error) {
+      notify(savedRecord?.error || 'Failed to save weighment slip to database.');
+      return;
     }
 
     const newRecord = {
-      collection_id: savedRecord?.collection_id || newId,
-      slip_no: savedRecord?.slip_no || `SLIP-${Date.now().toString().slice(-6)}`,
-      schedule_id: payload.schedule_id,
-      supplier_id: payload.supplier_id,
-      date: payload.date,
-      time: payload.time,
-      gross_weight: gross,
-      water_deduction_kg: deduction,
-      bag_deduction_kg: 0,
-      net_weight: net,
-      rate_id: payload.rate_id,
-      verification_status: 'Verified',
+      ...savedRecord,
+      net_weight: Number(savedRecord.net_weight ?? net),
+      verification_status: savedRecord.verification_status || 'Verified',
       leaf_quality: formData.leaf_quality,
-      verified_by: user?.name || 'Chaminda Rathnayake'
+      verified_by: savedRecord.verified_by || user?.name || 'Collection Officer'
     };
 
     setCollections(prev => [newRecord, ...prev]);
@@ -188,28 +194,30 @@ export default function CollectionPage({ user }) {
 
   // ─── CRUD 2: UPDATE COLLECTION RECORD ─────────────────────────────────────
   const handleUpdateCollection = async () => {
-    const gross = parseFloat(editItem.gross_weight);
-    const deduction = parseFloat(editItem.water_deduction_kg);
-    const net = Math.max(0, gross - deduction);
+    const gross = parseFloat(editItem.gross_weight) || 0;
+    const deduction = parseFloat(editItem.water_deduction_kg) || 0;
+    const bagDeduction = parseFloat(editItem.bag_deduction_kg) || 0;
+    const net = Math.max(0, gross - deduction - bagDeduction);
 
-    try {
-      await api.updateCollection(editItem.collection_id, {
-        schedule_id: Number(editItem.schedule_id),
-        supplier_id: Number(editItem.supplier_id),
-        date: editItem.date,
-        time: editItem.time,
-        gross_weight: gross,
-        water_deduction_kg: deduction,
-        bag_deduction_kg: editItem.bag_deduction_kg || 0
-      });
-    } catch (err) {
-      console.warn('API update failed, updating local state:', err);
+    const updatedResp = await api.updateCollection(editItem.collection_id, {
+      schedule_id: Number(editItem.schedule_id),
+      supplier_id: Number(editItem.supplier_id),
+      date: editItem.date,
+      time: editItem.time,
+      gross_weight: gross,
+      water_deduction_kg: deduction,
+      bag_deduction_kg: bagDeduction
+    });
+    if (updatedResp?.__error) {
+      notify(updatedResp.error || 'Failed to update collection record.');
+      return;
     }
 
     setCollections(prev => prev.map(c => c.collection_id === editItem.collection_id ? {
       ...editItem,
       gross_weight: gross,
       water_deduction_kg: deduction,
+      bag_deduction_kg: bagDeduction,
       net_weight: net,
       supplier_id: Number(editItem.supplier_id),
       schedule_id: Number(editItem.schedule_id)
@@ -234,13 +242,18 @@ export default function CollectionPage({ user }) {
   };
 
   // ─── PROCESS 1: VERIFY COLLECTION RECORD ─────────────────────────────────
-  const handleVerifySlip = (collectionId, status = 'Verified') => {
+  const handleVerifySlip = async (collectionId, status = 'Verified') => {
+    const res = await api.verifyCollection(collectionId, status);
+    if (!res || res.__error) {
+      notify(res?.error || 'Failed to update verification status in database.');
+      return;
+    }
     setCollections(prev => prev.map(c => c.collection_id === collectionId ? {
       ...c,
-      verification_status: status,
-      verified_by: user?.name || 'Chaminda Rathnayake'
+      verification_status: res.verification_status || status,
+      verified_by: res.verified_by || user?.name || 'Collection Officer'
     } : c));
-    notify(`Intake #REC-${String(collectionId).padStart(4, '0')} marked as ${status}!`);
+    notify(`Intake #REC-${String(collectionId).padStart(4, '0')} marked as ${status} in database!`);
   };
 
   // ─── PROCESS 4: ADD COLLECTION SCHEDULE ──────────────────────────────────
@@ -281,10 +294,10 @@ export default function CollectionPage({ user }) {
     ? collections.filter(c => c.supplier_id === currentSupplierId)
     : collections;
 
-  const totalGross = relevantCollections.reduce((s, c) => s + c.gross_weight, 0);
-  const totalDeductions = relevantCollections.reduce((s, c) => s + c.water_deduction_kg, 0);
-  const totalNet = relevantCollections.reduce((s, c) => s + c.net_weight, 0);
-  const estimatedPayout = (totalNet * currentRate).toLocaleString('en-LK', { maximumFractionDigits: 2 });
+  const totalGross = relevantCollections.reduce((s, c) => s + (Number(c.gross_weight) || 0), 0);
+  const totalDeductions = relevantCollections.reduce((s, c) => s + (Number(c.water_deduction_kg) || 0) + (Number(c.bag_deduction_kg) || 0), 0);
+  const totalNet = relevantCollections.reduce((s, c) => s + (Number(c.net_weight) || 0), 0);
+  const estimatedPayout = (totalNet * (Number(currentRate) || 0)).toLocaleString('en-LK', { maximumFractionDigits: 2 });
 
   const filtered = relevantCollections.filter(c => {
     const sName = getSupplierName(c.supplier_id).toLowerCase();
@@ -296,9 +309,9 @@ export default function CollectionPage({ user }) {
     return matchesSearch && matchesRoute;
   });
 
-  const verifiedCount = collections.filter(c => c.verification_status === 'Verified').length;
-  const pendingCount = collections.filter(c => c.verification_status === 'Pending Verification').length;
-  const flaggedCount = collections.filter(c => c.verification_status === 'Flagged').length;
+  const verifiedCount = relevantCollections.filter(c => c.verification_status === 'Verified').length;
+  const pendingCount = relevantCollections.filter(c => (c.verification_status || 'Pending Verification') === 'Pending Verification').length;
+  const flaggedCount = relevantCollections.filter(c => c.verification_status === 'Flagged').length;
 
   const filteredSuppliers = suppliersList.filter(s => {
     const term = supplierSearch.toLowerCase();
@@ -334,7 +347,13 @@ export default function CollectionPage({ user }) {
           </div>
         </div>
 
-        {!isSupplier && (
+        {isReadOnly ? (
+          isAdmin && (
+            <span className="status-badge-pending" style={{ padding: '6px 12px', fontSize: 12 }}>
+              View-Only Mode (Administrator)
+            </span>
+          )
+        ) : (
           <div style={{ display: 'flex', gap: 10 }}>
             {activeTab === 'schedules' ? (
               <button className="btn-primary" onClick={() => setShowAddSchedule(true)}>
@@ -518,20 +537,25 @@ export default function CollectionPage({ user }) {
                           {rName}
                         </td>
                         <td style={{ padding: '12px 14px', textAlign: 'right', fontWeight: 600, color: 'var(--text-primary)', fontSize: 13 }}>
-                          {c.gross_weight.toFixed(1)}
+                          {Number(c.gross_weight || 0).toFixed(1)}
                         </td>
                         <td style={{ padding: '12px 14px', textAlign: 'right', color: '#f59e0b', fontSize: 13, fontWeight: 600 }}>
-                          -{c.water_deduction_kg.toFixed(1)}
+                          <div>-{(Number(c.water_deduction_kg || 0) + Number(c.bag_deduction_kg || 0)).toFixed(1)}</div>
+                          {Number(c.bag_deduction_kg || 0) > 0 && (
+                            <div style={{ fontSize: 10, color: 'var(--text-secondary)' }}>
+                              W:{Number(c.water_deduction_kg || 0).toFixed(1)} / B:{Number(c.bag_deduction_kg || 0).toFixed(1)}
+                            </div>
+                          )}
                         </td>
                         <td style={{ padding: '12px 14px', textAlign: 'right', fontWeight: 800, color: '#10b981', fontSize: 14 }}>
-                          {c.net_weight.toFixed(1)}
+                          {Number(c.net_weight || 0).toFixed(1)}
                         </td>
                         <td style={{ padding: '12px 14px', textAlign: 'right', fontFamily: 'monospace', fontSize: 13, color: 'var(--text-primary)' }}>
                           Rs. {parseFloat(value).toLocaleString()}
                         </td>
                         <td style={{ padding: '12px 14px', textAlign: 'center' }}>
                           <span className={c.verification_status === 'Verified' ? 'status-badge-completed' : c.verification_status === 'Flagged' ? 'status-badge-pending' : 'status-badge-in-progress'}>
-                            {c.verification_status}
+                            {c.verification_status || 'Pending Verification'}
                           </span>
                         </td>
                         <td style={{ padding: '12px 14px', textAlign: 'center' }}>
@@ -544,7 +568,7 @@ export default function CollectionPage({ user }) {
                             >
                               <Receipt size={13} />
                             </button>
-                            {!isSupplier && (
+                            {!isReadOnly && (
                               <>
                                 <button
                                   title="Update Collection Record"
@@ -653,23 +677,27 @@ export default function CollectionPage({ user }) {
                         )}
                       </td>
                       <td style={{ padding: '12px 14px', textAlign: 'center' }}>
-                        <div style={{ display: 'flex', gap: 6, justifyContent: 'center' }}>
-                          <button
-                            className="btn btn-sm btn-primary"
-                            onClick={() => handleVerifySlip(c.collection_id, 'Verified')}
-                            disabled={c.verification_status === 'Verified'}
-                            style={{ padding: '4px 8px', fontSize: 11 }}
-                          >
-                            <CheckCircle2 size={12} /> Verify
-                          </button>
-                          <button
-                            className="btn btn-sm btn-secondary"
-                            onClick={() => handleVerifySlip(c.collection_id, 'Flagged')}
-                            style={{ padding: '4px 8px', fontSize: 11 }}
-                          >
-                            <AlertCircle size={12} /> Flag
-                          </button>
-                        </div>
+                        {isReadOnly ? (
+                          <span style={{ fontSize: 11, color: 'var(--text-secondary)' }}>View Only</span>
+                        ) : (
+                          <div style={{ display: 'flex', gap: 6, justifyContent: 'center' }}>
+                            <button
+                              className="btn btn-sm btn-primary"
+                              onClick={() => handleVerifySlip(c.collection_id, 'Verified')}
+                              disabled={c.verification_status === 'Verified'}
+                              style={{ padding: '4px 8px', fontSize: 11 }}
+                            >
+                              <CheckCircle2 size={12} /> Verify
+                            </button>
+                            <button
+                              className="btn btn-sm btn-secondary"
+                              onClick={() => handleVerifySlip(c.collection_id, 'Flagged')}
+                              style={{ padding: '4px 8px', fontSize: 11 }}
+                            >
+                              <AlertCircle size={12} /> Flag
+                            </button>
+                          </div>
+                        )}
                       </td>
                     </tr>
                   );
@@ -781,9 +809,15 @@ export default function CollectionPage({ user }) {
                 style={{ paddingLeft: 32 }}
               />
             </div>
-            <button className="btn-primary" onClick={() => setShowAddSchedule(true)}>
-              <Plus size={15} /> Add Collection Schedule
-            </button>
+            {!isScheduleReadOnly ? (
+              <button className="btn-primary" onClick={() => setShowAddSchedule(true)}>
+                <Plus size={15} /> Add Collection Schedule
+              </button>
+            ) : (
+              <span className="status-badge-pending" style={{ padding: '6px 12px', fontSize: 12 }}>
+                View-Only Collection Schedule
+              </span>
+            )}
           </div>
 
           {/* Schedule Table */}
@@ -841,7 +875,7 @@ export default function CollectionPage({ user }) {
                 value={formData.supplier_id}
                 onChange={(e) => setFormData({ ...formData, supplier_id: e.target.value })}
               >
-                {SUPPLIERS.map(s => (
+                {suppliersList.map(s => (
                   <option key={s.supplier_id} value={s.supplier_id}>
                     #{s.supplier_id} - {s.name} ({s.supplier_type})
                   </option>
@@ -863,8 +897,8 @@ export default function CollectionPage({ user }) {
               </select>
             </FormRow>
 
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 14 }}>
-              <FormRow label="Gross Scale Weight (kg)">
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 12 }}>
+              <FormRow label="Gross Weight (kg)">
                 <input
                   type="number"
                   step="0.1"
@@ -878,9 +912,21 @@ export default function CollectionPage({ user }) {
                 <input
                   type="number"
                   step="0.1"
+                  min="0"
                   className="input-field"
                   value={formData.water_deduction_kg}
                   onChange={(e) => setFormData({ ...formData, water_deduction_kg: e.target.value })}
+                  required
+                />
+              </FormRow>
+              <FormRow label="Bag Tare (kg)">
+                <input
+                  type="number"
+                  step="0.1"
+                  min="0"
+                  className="input-field"
+                  value={formData.bag_deduction_kg}
+                  onChange={(e) => setFormData({ ...formData, bag_deduction_kg: e.target.value })}
                   required
                 />
               </FormRow>
@@ -901,7 +947,7 @@ export default function CollectionPage({ user }) {
             <div style={{ background: 'var(--table-header-bg)', border: '1px solid var(--border-color)', padding: '12px 14px', borderRadius: 8, display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 18 }}>
               <span style={{ fontSize: 13, color: 'var(--text-secondary)' }}>Calculated Net Accepted Weight:</span>
               <span style={{ fontSize: 17, fontWeight: 900, color: '#10b981' }}>
-                {Math.max(0, parseFloat(formData.gross_weight || 0) - parseFloat(formData.water_deduction_kg || 0)).toFixed(1)} kg
+                {Math.max(0, parseFloat(formData.gross_weight || 0) - parseFloat(formData.water_deduction_kg || 0) - parseFloat(formData.bag_deduction_kg || 0)).toFixed(1)} kg
               </span>
             </div>
 
@@ -926,7 +972,7 @@ export default function CollectionPage({ user }) {
               value={editItem.supplier_id}
               onChange={e => setEditItem(p => ({ ...p, supplier_id: e.target.value }))}
             >
-              {SUPPLIERS.map(s => (
+              {suppliersList.map(s => (
                 <option key={s.supplier_id} value={s.supplier_id}>
                   {s.name} ({s.supplier_type})
                 </option>
@@ -948,7 +994,7 @@ export default function CollectionPage({ user }) {
             </select>
           </FormRow>
 
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 14 }}>
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 12 }}>
             <FormRow label="Gross Weight (kg)">
               <input
                 className="input-field"
@@ -958,13 +1004,24 @@ export default function CollectionPage({ user }) {
                 onChange={e => setEditItem(p => ({ ...p, gross_weight: e.target.value }))}
               />
             </FormRow>
-            <FormRow label="Water Deduction (kg)">
+            <FormRow label="Water Deduct (kg)">
               <input
                 className="input-field"
                 type="number"
                 step="0.1"
+                min="0"
                 value={editItem.water_deduction_kg}
                 onChange={e => setEditItem(p => ({ ...p, water_deduction_kg: e.target.value }))}
+              />
+            </FormRow>
+            <FormRow label="Bag Tare (kg)">
+              <input
+                className="input-field"
+                type="number"
+                step="0.1"
+                min="0"
+                value={editItem.bag_deduction_kg ?? 0}
+                onChange={e => setEditItem(p => ({ ...p, bag_deduction_kg: e.target.value }))}
               />
             </FormRow>
           </div>
@@ -991,7 +1048,7 @@ export default function CollectionPage({ user }) {
           <div style={{ background: 'var(--table-header-bg)', border: '1px solid var(--border-color)', padding: '12px 14px', borderRadius: 8, display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 18 }}>
             <span style={{ fontSize: 13, color: 'var(--text-secondary)' }}>Calculated Net Accepted:</span>
             <span style={{ fontSize: 17, fontWeight: 900, color: '#10b981' }}>
-              {Math.max(0, parseFloat(editItem.gross_weight || 0) - parseFloat(editItem.water_deduction_kg || 0)).toFixed(1)} kg
+              {Math.max(0, parseFloat(editItem.gross_weight || 0) - parseFloat(editItem.water_deduction_kg || 0) - parseFloat(editItem.bag_deduction_kg || 0)).toFixed(1)} kg
             </span>
           </div>
 

@@ -4,15 +4,23 @@ import {
   ShieldCheck, Edit3, Trash2, AlertTriangle, CheckCircle2,
   Building, RefreshCw, X
 } from 'lucide-react';
-import { SUPPLIERS } from '../data/mockData';
 import { api } from '../services/api';
 
 export default function SupplierProfilePage({ user, onLogout }) {
-  // Find current supplier data or fallback to Supplier 1
   const supplierId = user?.supplier_id || 1;
-  const initialSupplier = SUPPLIERS.find(s => s.supplier_id === supplierId) || SUPPLIERS[0];
-
-  const [supplier, setSupplier] = useState(initialSupplier);
+  const [supplier, setSupplier] = useState({
+    supplier_id: supplierId,
+    name: user?.name || 'Supplier',
+    supplier_type: 'Smallholder',
+    phone: '',
+    email: user?.email || '',
+    address: '',
+    transport_mode: 'Own Vehicle',
+    bank_name: '',
+    bank_account: '',
+    join_date: '',
+    status: 'Active'
+  });
   const [showEditModal, setShowEditModal] = useState(false);
   const [showDeleteModal, setShowDeleteModal] = useState(false);
   const [saveSuccess, setSaveSuccess] = useState(false);
@@ -20,22 +28,29 @@ export default function SupplierProfilePage({ user, onLogout }) {
 
   // Edit Form State
   const [formData, setFormData] = useState({
-    name: supplier.name,
-    phone: supplier.phone,
-    email: supplier.email || '',
-    address: supplier.address,
-    transport_mode: supplier.transport_mode,
-    bank_name: supplier.bank_name || 'Bank of Ceylon',
-    bank_account: supplier.bank_account || '8023451290',
+    name: '',
+    phone: '',
+    email: '',
+    address: '',
+    transport_mode: 'Own Vehicle',
+    bank_name: '',
+    bank_account: '',
   });
 
   useEffect(() => {
     api.getSuppliers().then(data => {
-      if (data && data.length) {
-        const found = data.find(s => s.supplier_id === supplierId);
-        if (found) {
-          setSupplier({ ...found, join_date: found.registered_date || found.join_date, status: found.status || 'Active' });
-        }
+      const found = (Array.isArray(data) ? data : []).find(s => Number(s.supplier_id) === Number(supplierId));
+      if (found) {
+        setSupplier({ ...found, join_date: found.registered_date || found.join_date, status: found.status || 'Active' });
+        setFormData({
+          name: found.name || '',
+          phone: found.phone || '',
+          email: found.email || '',
+          address: found.address || '',
+          transport_mode: found.transport_mode || 'Own Vehicle',
+          bank_name: found.bank_name || '',
+          bank_account: found.bank_account || '',
+        });
       }
     });
   }, [supplierId]);
@@ -108,21 +123,50 @@ export default function SupplierProfilePage({ user, onLogout }) {
 
       {/* Success Notification */}
       {saveSuccess && (
-        <div className="alert alert-success mb-6 flex items-center gap-3 p-4 rounded-lg bg-emerald-950/60 border border-emerald-500/40 text-emerald-300">
+        <div
+          className="mb-6 flex items-center gap-3"
+          style={{
+            padding: '14px 18px',
+            borderRadius: '10px',
+            background: 'var(--emerald-900)',
+            border: '1px solid var(--emerald-500)',
+            color: 'var(--emerald-300)',
+            fontSize: '0.9rem',
+            fontWeight: 500,
+          }}
+        >
           <CheckCircle2 size={18} />
           <span>Profile details updated successfully!</span>
         </div>
       )}
 
       {deleteSuccess && (
-        <div className="alert alert-warning mb-6 flex items-center gap-3 p-4 rounded-lg bg-amber-950/60 border border-amber-500/40 text-amber-300">
+        <div
+          className="mb-6 flex items-center gap-3"
+          style={{
+            padding: '14px 18px',
+            borderRadius: '10px',
+            background: 'rgba(245, 158, 11, 0.12)',
+            border: '1px solid rgba(245, 158, 11, 0.45)',
+            color: 'var(--amber-400)',
+            fontSize: '0.9rem',
+            fontWeight: 500,
+          }}
+        >
           <AlertTriangle size={18} />
           <span>Account deactivation request submitted to Factory Management. Final settlement in progress.</span>
         </div>
       )}
 
       {/* Top Banner Card: Profile Overview & Supplier Type */}
-      <div className="content-card mb-6" style={{ background: 'linear-gradient(135deg, rgba(6, 78, 59, 0.4) 0%, rgba(15, 23, 42, 0.8) 100%)' }}>
+      <div
+        className="content-card mb-6"
+        style={{
+          background: 'linear-gradient(135deg, var(--emerald-900) 0%, var(--card-bg) 70%)',
+          border: '1px solid var(--card-border)',
+          padding: '22px 24px',
+        }}
+      >
         <div className="flex flex-wrap items-center justify-between gap-6">
           <div className="flex items-center gap-4">
             <div
@@ -130,39 +174,50 @@ export default function SupplierProfilePage({ user, onLogout }) {
                 width: '68px',
                 height: '68px',
                 borderRadius: '50%',
-                background: 'linear-gradient(135deg, var(--emerald-500), var(--emerald-700))',
+                background: 'linear-gradient(135deg, var(--emerald-500), var(--emerald-600))',
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'center',
-                fontSize: '1.6rem',
+                fontSize: '1.5rem',
                 fontWeight: 700,
                 color: '#fff',
-                boxShadow: '0 8px 24px rgba(16, 185, 129, 0.3)',
+                flexShrink: 0,
+                boxShadow: '0 8px 20px rgba(16, 185, 129, 0.25)',
               }}
             >
-              {supplier.name.split(' ').map(n => n[0]).join('').slice(0, 2).toUpperCase()}
+              {(supplier.name || 'S').split(' ').map(n => n[0]).join('').slice(0, 2).toUpperCase()}
             </div>
             <div>
-              <div className="flex items-center gap-3">
-                <h2 className="text-xl font-bold text-slate-100">{supplier.name}</h2>
+              <div className="flex flex-wrap items-center gap-3">
+                <h2 style={{ fontSize: '1.25rem', fontWeight: 700, color: 'var(--text-primary)', margin: 0 }}>{supplier.name}</h2>
                 <span className="status-badge status-badge-success">{supplier.status || 'Active'}</span>
               </div>
-              <div className="text-xs text-muted mt-1 flex flex-wrap items-center gap-4">
-                <span>Supplier ID: <strong className="text-emerald-500 font-mono">#TSP-SUP-{String(supplier.supplier_id).padStart(4, '0')}</strong></span>
-                <span>Member Since: <strong className="text-slate-100">{supplier.join_date || '2021-04-10'}</strong></span>
-                <span>Traceability: <strong className="text-emerald-500">100% Certified</strong></span>
+              <div className="mt-2 flex flex-wrap items-center gap-4" style={{ fontSize: '0.8rem', color: 'var(--text-secondary)' }}>
+                <span>Supplier ID: <strong style={{ color: 'var(--emerald-500)', fontFamily: 'monospace' }}>#TSP-SUP-{String(supplier.supplier_id).padStart(4, '0')}</strong></span>
+                <span>Member Since: <strong style={{ color: 'var(--text-primary)' }}>{supplier.join_date || supplier.registered_date || '2021-04-10'}</strong></span>
+                <span>Traceability: <strong style={{ color: 'var(--emerald-500)' }}>100% Certified</strong></span>
               </div>
             </div>
           </div>
 
           {/* Supplier Type Badge Highlight */}
-          <div className="flex items-center gap-3 p-3 rounded-lg" style={{ background: 'var(--slate-850)', border: '1px solid var(--slate-700)' }}>
-            <div>
-              <div className="text-xs text-muted uppercase font-semibold">Supplier Classification</div>
-              <div className="text-base font-bold text-emerald-500 flex items-center gap-2">
-                <Building size={16} />
-                {supplier.supplier_type}
-              </div>
+          <div
+            style={{
+              background: 'var(--card-bg)',
+              border: '1px solid var(--border-color)',
+              borderLeft: '4px solid var(--emerald-500)',
+              borderRadius: '12px',
+              padding: '12px 18px',
+              minWidth: '190px',
+              boxShadow: '0 2px 8px rgba(15, 23, 42, 0.06)',
+            }}
+          >
+            <div style={{ fontSize: '0.7rem', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.05em', color: 'var(--text-muted)', marginBottom: '4px' }}>
+              Supplier Classification
+            </div>
+            <div style={{ fontSize: '1.05rem', fontWeight: 800, color: 'var(--emerald-500)', display: 'flex', alignItems: 'center', gap: '8px' }}>
+              <Building size={17} />
+              <span>{supplier.supplier_type || 'Smallholder'}</span>
             </div>
           </div>
         </div>
@@ -183,7 +238,7 @@ export default function SupplierProfilePage({ user, onLogout }) {
             </div>
             <div className="flex justify-between items-center py-2" style={{ borderBottom: '1px solid var(--card-border)' }}>
               <span className="text-muted">Payment Term:</span>
-              <span className="font-semibold text-slate-100">{supplier.payment} Payout</span>
+              <span className="font-semibold text-slate-100">{supplier.payment || 'Monthly'} Payout</span>
             </div>
             <div className="flex justify-between items-center py-2" style={{ borderBottom: '1px solid var(--card-border)' }}>
               <span className="text-muted">Logistics Mode:</span>
@@ -252,10 +307,16 @@ export default function SupplierProfilePage({ user, onLogout }) {
       </div>
 
       {/* Danger Zone: Delete / Deactivate Profile */}
-      <div className="content-card border border-red-500/30 bg-red-950/10">
+      <div
+        className="content-card"
+        style={{
+          border: '1px solid rgba(239, 68, 68, 0.35)',
+          background: 'rgba(239, 68, 68, 0.05)',
+        }}
+      >
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div>
-            <h3 className="text-base font-bold text-red-400 flex items-center gap-2">
+            <h3 style={{ fontSize: '1rem', fontWeight: 700, color: 'var(--red-400)', display: 'flex', alignItems: 'center', gap: '8px', margin: 0 }}>
               <AlertTriangle size={18} />
               Danger Zone — Account Deactivation / Delete
             </h3>
@@ -264,7 +325,7 @@ export default function SupplierProfilePage({ user, onLogout }) {
             </p>
           </div>
           <button
-            className="btn btn-secondary flex items-center gap-2 text-red-400 border border-red-500/40 hover:bg-red-500/20"
+            className="btn btn-secondary-danger flex items-center gap-2"
             onClick={() => setShowDeleteModal(true)}
           >
             <Trash2 size={16} />
