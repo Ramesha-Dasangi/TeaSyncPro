@@ -22,7 +22,8 @@ const pool = mysql.createPool({
 // Test connection on startup
 pool.getConnection()
   .then(conn => {
-    console.log(`[DB] Connected to MySQL database: ${process.env.DB_NAME || 'teasyncpro_db'} @ ${process.env.DB_HOST || 'localhost'}:${process.env.DB_PORT || 3306}`);
+    console.log(`[DB] Connected to MySQL database: ${process.env.DB_NAME || 'teasyncpro_db'}
+       @ ${process.env.DB_HOST || 'localhost'}:${process.env.DB_PORT || 3306}`);
     conn.release();
   })
   .catch(err => {
