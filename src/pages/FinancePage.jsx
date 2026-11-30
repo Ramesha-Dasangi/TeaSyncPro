@@ -80,6 +80,7 @@ export default function FinancePage({ user, onNavigate }) {
   const [suppliers, setSuppliers] = useState([]);
   const [collections, setCollections] = useState([]);
   const [salesInvoices, setSalesInvoices] = useState([]);
+  const [finishedLots, setFinishedLots] = useState([]);
   const [showAddInvoice, setShowAddInvoice] = useState(false);
   const [invoiceForm, setInvoiceForm] = useState({
     buyer_name: '',
@@ -88,11 +89,12 @@ export default function FinancePage({ user, onNavigate }) {
     total_amount: '925000',
     tax_amount: '74000',
     vehicle_no: 'WP-LH-4510',
-    payment_status: 'Pending'
+    payment_status: 'Pending',
+    output_id: ''
   });
 
   useEffect(() => {
-    // Load real payments, suppliers, collections, rates and sales invoices from DB
+    // Load real payments, suppliers, collections, rates, finished lots and sales invoices from DB
     api.getSupplierPayments().then(data => {
       if (data && data.length) {
         setPayments(data.map(p => ({
@@ -109,6 +111,7 @@ export default function FinancePage({ user, onNavigate }) {
     api.getSuppliers().then(data => { if (data && data.length) setSuppliers(data); });
     api.getCollections().then(data => { if (data && data.length) setCollections(data); });
     api.getSalesInvoices().then(data => { if (data && data.length) setSalesInvoices(data); });
+    api.getFinishedOutputs().then(data => { if (data && data.length) setFinishedLots(data); });
     api.getRates().then(data => {
       if (data && data.length) {
         const sorted = [...data].sort((a, b) => new Date(b.effective_date) - new Date(a.effective_date));
@@ -245,16 +248,36 @@ export default function FinancePage({ user, onNavigate }) {
 
   // ─── Process 4: Create & Mark Sales Invoice ──────────────────────────────
   const handleAddSalesInvoice = async () => {
-    const saved = await api.createSalesInvoice({
+    const payload = {
       ...invoiceForm,
       total_weight_kg: parseFloat(invoiceForm.total_weight_kg),
       total_amount: parseFloat(invoiceForm.total_amount),
-      tax_amount: parseFloat(invoiceForm.tax_amount) || 0
-    });
+      tax_amount: parseFloat(invoiceForm.tax_amount) || 0,
+      output_id: invoiceForm.output_id ? Number(invoiceForm.output_id) : null
+    };
+    const saved = await api.createSalesInvoice(payload);
     if (saved) {
       setSalesInvoices(prev => [saved, ...prev]);
+      if (payload.output_id) {
+        api.getFinishedOutputs().then(data => { if (data && data.length) setFinishedLots(data); });
+      }
       setShowAddInvoice(false);
-      notify(`Sales Invoice ${saved.invoice_no} created for ${saved.buyer_name}!`);
+      notify(`Sales Invoice ${saved.invoice_no} created for ${saved.buyer_name}${payload.output_id ? ' & stock updated!' : '!'}`);
+    } else {
+      const localInvoice = {
+        invoice_id: Math.max(...salesInvoices.map(i => i.invoice_id || 0), 0) + 1,
+        invoice_no: `SINV-${new Date().getFullYear()}-${Date.now().toString().slice(-4)}`,
+        buyer_name: payload.buyer_name,
+        invoice_date: payload.invoice_date,
+        total_weight_kg: payload.total_weight_kg,
+        total_amount: payload.total_amount,
+        tax_amount: payload.tax_amount,
+        payment_status: payload.payment_status || 'Pending',
+        vehicle_no: payload.vehicle_no
+      };
+      setSalesInvoices(prev => [localInvoice, ...prev]);
+      setShowAddInvoice(false);
+      notify(`Sales Invoice ${localInvoice.invoice_no} recorded (local mode).`);
     }
   };
 
@@ -290,7 +313,7 @@ export default function FinancePage({ user, onNavigate }) {
       <Notification msg={notification} onClose={() => setNotification('')} />
 
       {/* Header */}
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 28 }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 28, gap: 14, flexWrap: 'wrap' }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
           <div style={{ background: 'linear-gradient(135deg, #059669 0%, #10b981 100%)', borderRadius: 12, padding: '10px 12px', display: 'flex', boxShadow: '0 4px 12px rgba(16, 185, 129, 0.25)' }}>
             <DollarSign size={24} color="#ffffff" />
@@ -333,7 +356,7 @@ export default function FinancePage({ user, onNavigate }) {
       </div>
 
       {/* 3 Main Process Tabs */}
-      <div style={{ display: 'flex', gap: 8, borderBottom: '2px solid var(--border-color)', marginBottom: 24 }}>
+      <div style={{ display: 'flex', gap: 8, borderBottom: '2px solid var(--border-color)', marginBottom: 24, flexWrap: 'wrap', paddingBottom: 8 }}>
         <button
           className={`tab-nav-btn ${activeTab === 'view_payments' ? 'active' : ''}`}
           onClick={() => setActiveTab('view_payments')}
@@ -373,7 +396,7 @@ export default function FinancePage({ user, onNavigate }) {
         <div>
           {/* Filter Bar */}
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16, gap: 12, flexWrap: 'wrap' }}>
-            <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
+            <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap', flex: '1 1 300px' }}>
               <div style={{ position: 'relative' }}>
                 <Search size={15} style={{ position: 'absolute', left: 10, top: '50%', transform: 'translateY(-50%)', color: 'var(--text-secondary)' }} />
                 <input
@@ -659,7 +682,7 @@ export default function FinancePage({ user, onNavigate }) {
       {activeTab === 'daily_rates' && (
         <div>
           {/* Header toolbar */}
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16, gap: 12, flexWrap: 'wrap' }}>
             <div>
               <h3 style={{ margin: 0, fontSize: 16, fontWeight: 700, color: 'var(--text-primary)' }}>Official Tea Leaf Price Revisions</h3>
               <p style={{ margin: '3px 0 0', fontSize: 12, color: 'var(--text-secondary)' }}>Certified Sri Lanka Tea Board buying benchmarks &amp; estate leaf rates</p>
@@ -671,6 +694,7 @@ export default function FinancePage({ user, onNavigate }) {
 
           {/* Rates Table */}
           <div className="content-card" style={{ padding: 0, overflow: 'hidden' }}>
+            <div style={{ overflowX: 'auto' }}>
             <table style={{ width: '100%', borderCollapse: 'collapse' }}>
               <thead>
                 <tr style={{ background: 'var(--table-header-bg)', borderBottom: '2px solid var(--border-color)' }}>
@@ -719,6 +743,7 @@ export default function FinancePage({ user, onNavigate }) {
                 })}
               </tbody>
             </table>
+            </div>
           </div>
         </div>
       )}
@@ -726,7 +751,7 @@ export default function FinancePage({ user, onNavigate }) {
       {/* ─── PROCESS 4: SALES INVOICES ─────────────────────────────────── */}
       {activeTab === 'sales_invoices' && (
         <div>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16, gap: 12, flexWrap: 'wrap' }}>
             <div>
               <h3 style={{ margin: 0, fontSize: 16, fontWeight: 700, color: 'var(--text-primary)' }}>Tea Auction &amp; Export Sales Invoices</h3>
               <p style={{ margin: '3px 0 0', fontSize: 12, color: 'var(--text-secondary)' }}>Manage commercial tea dispatches and buyer invoice settlements</p>
@@ -736,6 +761,7 @@ export default function FinancePage({ user, onNavigate }) {
             </button>
           </div>
           <div className="content-card" style={{ padding: 0, overflow: 'hidden' }}>
+            <div style={{ overflowX: 'auto' }}>
             <table style={{ width: '100%', borderCollapse: 'collapse' }}>
               <thead>
                 <tr style={{ background: 'var(--table-header-bg)', borderBottom: '2px solid var(--border-color)' }}>
@@ -767,11 +793,22 @@ export default function FinancePage({ user, onNavigate }) {
                 )}
               </tbody>
             </table>
+            </div>
           </div>
           {showAddInvoice && (
             <Modal title="Create Sales Invoice" onClose={() => setShowAddInvoice(false)}>
               <FormRow label="Buyer / Tea Broker Name">
                 <input className="input-field" value={invoiceForm.buyer_name} onChange={e => setInvoiceForm(p => ({ ...p, buyer_name: e.target.value }))} placeholder="Forbes & Walker Tea Brokers" />
+              </FormRow>
+              <FormRow label="Finished Tea Lot (Auto-Deplete Inventory)">
+                <select className="select-field" value={invoiceForm.output_id} onChange={e => setInvoiceForm(p => ({ ...p, output_id: e.target.value }))}>
+                  <option value="">— No Lot Linked (Manual Dispatch) —</option>
+                  {finishedLots.map(lot => (
+                    <option key={lot.output_id} value={lot.output_id}>
+                      {lot.lot_number || `LOT-${lot.output_id}`} · {lot.grade_name || `Grade #${lot.grade_id}`} ({Number(lot.net_weight_kg ?? ((lot.quantity_bags || 0) * 50)).toLocaleString()} kg avail.)
+                    </option>
+                  ))}
+                </select>
               </FormRow>
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
                 <FormRow label="Invoice Date">
