@@ -8,17 +8,34 @@ import { api } from '../services/api';
 
 export default function AerationPage({ user, onNavigate }) {
   const [records, setRecords] = useState(AERATION_RECORDS);
-  const [rollingRecords] = useState(ROLLING_RECORDS);
+  const [rollingRecords, setRollingRecords] = useState(ROLLING_RECORDS);
   const [batches, setBatches] = useState(PRODUCTION_BATCHES);
   const [activeTab, setActiveTab] = useState('aeration_records'); // 'aeration_records' | 'production_batches' | 'rolling_records'
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState('All'); // 'All' | 'In Progress' | 'Completed'
 
-  // Load real production batches and aeration stage logs from DB
+  // Load real production batches and aeration/rolling stage logs from DB
   useEffect(() => {
     api.getBatches().then(data => { if (data && data.length) setBatches(data); });
     api.getStageLogs().then(data => {
       if (data && data.length) {
+        const rollingLogs = data.filter(l => l.stage_id === 2);
+        if (rollingLogs.length) {
+          setRollingRecords(rollingLogs.map((l, i) => ({
+            roll_id: l.stage_log_id || (i + 1),
+            batch_id: l.batch_id,
+            roller_no: l.machine_no || `RM-0${i + 1}`,
+            roller_name: `Orthodox Roller #0${i + 1}`,
+            roll_date: l.start_time?.split(' ')[0] || new Date().toISOString().split('T')[0],
+            start_time: l.start_time?.split(' ')[1]?.slice(0, 5) || '10:30',
+            end_time: l.end_time?.split(' ')[1]?.slice(0, 5) || '...',
+            input_withered_qty: l.input_weight || 0,
+            output_rolled_qty: l.output_weight || 0,
+            weight_loss: l.weight_loss || 0,
+            dhool_percentage: 42.5,
+            status: l.end_time ? 'Completed' : 'In Progress',
+          })));
+        }
         const aerationLogs = data.filter(l => l.stage_id === 3);
         if (aerationLogs.length) {
           setRecords(aerationLogs.map((l, i) => ({
