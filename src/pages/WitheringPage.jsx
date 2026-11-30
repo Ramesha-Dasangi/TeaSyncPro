@@ -1,47 +1,51 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import {
   Wind, Plus, CheckCircle2, AlertCircle, Clock, Thermometer, Droplets,
   Search, Filter, Edit3, Trash2, X, AlertTriangle, ArrowRight, Eye, Factory, RefreshCw
 } from 'lucide-react';
-import { WITHERING_RECORDS, PRODUCTION_BATCHES } from '../data/mockData';
+import { ROLES } from '../data/mockData';
 import { api } from '../services/api';
 
 export default function WitheringPage({ user, onNavigate }) {
-  const [records, setRecords] = useState(WITHERING_RECORDS);
-  const [batches, setBatches] = useState(PRODUCTION_BATCHES);
+  const isReadOnly = user?.role === ROLES.ROLLING_OFFICER || user?.role === ROLES.ADMIN;
+  const [records, setRecords] = useState([]);
+  const [batches, setBatches] = useState([]);
   const [activeTab, setActiveTab] = useState('withering_records'); // 'withering_records' | 'production_batches'
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState('All'); // 'All' | 'In Progress' | 'Completed'
 
+  const loadWitheringData = useCallback(async () => {
+    const [dbBatches, dbLogs] = await Promise.all([api.getBatches(), api.getStageLogs()]);
+    setBatches(Array.isArray(dbBatches) ? dbBatches : []);
+    const witheringLogs = Array.isArray(dbLogs) ? dbLogs.filter(l => Number(l.stage_id) === 1) : [];
+    setRecords(witheringLogs.map((l, i) => ({
+      wither_id: l.stage_log_id || (i + 1),
+      stage_log_id: l.stage_log_id,
+      batch_id: l.batch_id,
+      trough_no: l.machine_no || `TR-0${i + 1}`,
+      trough_name: `Withering Trough #${String(l.machine_no || `0${i + 1}`).replace('TR-', '')}`,
+      wither_date: String(l.start_time || '').slice(0, 10) || new Date().toISOString().split('T')[0],
+      start_time: String(l.start_time || '').slice(11, 16) || '06:30',
+      end_time: String(l.end_time || '').slice(11, 16) || (l.end_time ? String(l.end_time).slice(0, 5) : ''),
+      green_leaf_qty: parseFloat(l.input_weight) || 0,
+      withered_leaf_qty: parseFloat(l.output_weight) || 0,
+      moisture_loss_pct: l.input_weight ? (((l.weight_loss || 0) / l.input_weight) * 100).toFixed(1) : 0,
+      temperature: l.temperature_celsius ?? 24.5,
+      humidity: 64,
+      fan_speed: 'High Airflow (Forward)',
+      status: l.end_time ? 'Completed' : 'In Progress',
+      officer_name: user?.name || 'Withering Officer',
+      remarks: `Batch #${l.batch_id} - Withering stage log`
+    })));
+  }, [user?.name]);
+
   // Load real production batches & stage logs from DB
   useEffect(() => {
-    api.getBatches().then(data => { if (data && data.length) setBatches(data); });
-    api.getStageLogs().then(data => {
-      if (data && data.length) {
-        const witheringLogs = data.filter(l => l.stage_id === 1);
-        if (witheringLogs.length) {
-          setRecords(witheringLogs.map((l, i) => ({
-            wither_id: l.stage_log_id || (i + 1),
-            batch_id: l.batch_id,
-            trough_no: l.machine_no || `TR-0${i + 1}`,
-            trough_name: `Withering Trough #0${i + 1}`,
-            wither_date: l.start_time?.split(' ')[0] || new Date().toISOString().split('T')[0],
-            start_time: l.start_time?.split(' ')[1]?.slice(0, 5) || '06:30',
-            end_time: l.end_time?.split(' ')[1]?.slice(0, 5) || '',
-            green_leaf_qty: l.input_weight || 0,
-            withered_leaf_qty: l.output_weight || 0,
-            moisture_loss_pct: l.input_weight ? ((l.weight_loss / l.input_weight) * 100).toFixed(1) : 0,
-            temperature: l.temperature_celsius ?? 24.5,
-            humidity: 64,
-            fan_speed: 'High Airflow (Forward)',
-            status: l.end_time ? 'Completed' : 'In Progress',
-            officer_name: user?.name || 'Withering Officer',
-            remarks: `Batch #${l.batch_id} - Withering stage log`
-          })));
-        }
-      }
-    });
-  }, []);
+    loadWitheringData();
+    const handler = () => loadWitheringData();
+    window.addEventListener('teasync:data-changed', handler);
+    return () => window.removeEventListener('teasync:data-changed', handler);
+  }, [loadWitheringData]);
 
   // Modals
   const [showAddModal, setShowAddModal] = useState(false);
@@ -116,9 +120,15 @@ export default function WitheringPage({ user, onNavigate }) {
       end_time: formData.end_time ? `${formData.wither_date} ${formData.end_time}:00` : null
     });
 
+    if (saved?.__error) {
+      showNotification(saved.error || 'Failed to save withering record.');
+      return;
+    }
+
     const newId = saved?.stage_log_id || (records.length > 0 ? Math.max(...records.map(r => r.wither_id)) + 1 : 1);
     const newRecord = {
       wither_id: newId,
+      stage_log_id: saved?.stage_log_id,
       batch_id: parseInt(formData.batch_id, 10),
       trough_no: formData.trough_no,
       trough_name: `Withering Trough #${formData.trough_no.replace('TR-', '')}`,
@@ -150,7 +160,7 @@ export default function WitheringPage({ user, onNavigate }) {
       trough_name: rec.trough_name,
       wither_date: rec.wither_date,
       start_time: rec.start_time,
-      end_time: rec.end_time === '...' ? new Date().toTimeString().slice(0, 5) : rec.end_time,
+      end_time: rec.end_time === '...' || !rec.end_time ? new Date().toTimeString().slice(0, 5) : rec.end_time,
       green_leaf_qty: rec.green_leaf_qty,
       withered_leaf_qty: rec.withered_leaf_qty,
       temperature: rec.temperature,
@@ -164,7 +174,7 @@ export default function WitheringPage({ user, onNavigate }) {
   };
 
   // 2. Update Withering Record Handler
-  const handleUpdateRecord = (e) => {
+  const handleUpdateRecord = async (e) => {
     e.preventDefault();
     if (!selectedRecord) return;
 
@@ -173,6 +183,26 @@ export default function WitheringPage({ user, onNavigate }) {
     const lossPct = greenQty > 0 && witheredQty > 0
       ? (((greenQty - witheredQty) / greenQty) * 100).toFixed(1)
       : 0;
+
+    const endTimeVal = formData.status === 'Completed'
+      ? `${formData.wither_date} ${formData.end_time || '12:00'}:00`
+      : (formData.end_time ? `${formData.wither_date} ${formData.end_time}:00` : null);
+
+    if (selectedRecord.stage_log_id) {
+      const res = await api.updateStageLog(selectedRecord.stage_log_id, {
+        batch_id: parseInt(formData.batch_id, 10),
+        machine_no: formData.trough_no,
+        input_weight: greenQty,
+        output_weight: witheredQty,
+        temperature_celsius: parseFloat(formData.temperature) || 24.0,
+        start_time: `${formData.wither_date} ${formData.start_time}:00`,
+        end_time: endTimeVal
+      });
+      if (res?.__error) {
+        showNotification(res.error || 'Failed to update withering record.');
+        return;
+      }
+    }
 
     const updated = records.map(r => {
       if (r.wither_id === selectedRecord.wither_id) {
@@ -210,8 +240,15 @@ export default function WitheringPage({ user, onNavigate }) {
   };
 
   // 3. Delete Withering Record Handler
-  const handleDeleteRecord = () => {
+  const handleDeleteRecord = async () => {
     if (!selectedRecord) return;
+    if (selectedRecord.stage_log_id) {
+      const res = await api.deleteStageLog(selectedRecord.stage_log_id);
+      if (res?.__error) {
+        showNotification(res.error || 'Failed to delete withering record.');
+        return;
+      }
+    }
     setRecords(records.filter(r => r.wither_id !== selectedRecord.wither_id));
     setShowDeleteModal(false);
     showNotification(`Withering Record #${selectedRecord.wither_id} deleted successfully!`);
@@ -233,32 +270,38 @@ export default function WitheringPage({ user, onNavigate }) {
         </div>
 
         <div className="flex items-center gap-3">
-          <button
-            type="button"
-            className="btn btn-primary flex items-center gap-2"
-            onClick={() => {
-              setFormData({
-                batch_id: 1,
-                trough_no: 'TR-01',
-                trough_name: 'Withering Trough #01',
-                wither_date: new Date().toISOString().split('T')[0],
-                start_time: '06:30',
-                end_time: '',
-                green_leaf_qty: 1500,
-                withered_leaf_qty: 900,
-                temperature: 24.5,
-                humidity: 64,
-                fan_speed: 'High Airflow (Forward)',
-                status: 'In Progress',
-                officer_name: user?.name || 'Sunil Rajapaksa',
-                remarks: 'Loaded fresh morning plucking.'
-              });
-              setShowAddModal(true);
-            }}
-          >
-            <Plus size={18} />
-            Add Withering Record
-          </button>
+          {isReadOnly ? (
+            <span className="status-badge-pending" style={{ padding: '6px 12px', fontSize: 12 }}>
+              View-Only Mode ({user?.role || 'Read Only'})
+            </span>
+          ) : (
+            <button
+              type="button"
+              className="btn btn-primary flex items-center gap-2"
+              onClick={() => {
+                setFormData({
+                  batch_id: batches[0]?.batch_id || 1,
+                  trough_no: 'TR-01',
+                  trough_name: 'Withering Trough #01',
+                  wither_date: new Date().toISOString().split('T')[0],
+                  start_time: '06:30',
+                  end_time: '',
+                  green_leaf_qty: 1500,
+                  withered_leaf_qty: 900,
+                  temperature: 24.5,
+                  humidity: 64,
+                  fan_speed: 'High Airflow (Forward)',
+                  status: 'In Progress',
+                  officer_name: user?.name || 'Withering Officer',
+                  remarks: 'Loaded fresh morning plucking.'
+                });
+                setShowAddModal(true);
+              }}
+            >
+              <Plus size={18} />
+              Add Withering Record
+            </button>
+          )}
         </div>
       </div>
 
@@ -391,13 +434,13 @@ export default function WitheringPage({ user, onNavigate }) {
                     <th>Moisture Loss</th>
                     <th>Telemetry (Temp &amp; RH)</th>
                     <th>Status</th>
-                    <th style={{ textAlign: 'right' }}>Actions</th>
+                    {!isReadOnly && <th style={{ textAlign: 'right' }}>Actions</th>}
                   </tr>
                 </thead>
                 <tbody>
                   {filteredRecords.length === 0 ? (
                     <tr>
-                      <td colSpan="9" style={{ textAlign: 'center', padding: '36px', color: 'var(--slate-400)' }}>
+                      <td colSpan={isReadOnly ? 8 : 9} style={{ textAlign: 'center', padding: '36px', color: 'var(--slate-400)' }}>
                         No withering records found matching your filter.
                       </td>
                     </tr>
@@ -456,28 +499,30 @@ export default function WitheringPage({ user, onNavigate }) {
                               {record.status}
                             </span>
                           </td>
-                          <td style={{ textAlign: 'right' }}>
-                            <div className="flex items-center justify-end gap-1.5">
-                              <button
-                                type="button"
-                                className="action-btn-edit"
-                                title="Update Withering Record"
-                                onClick={() => openEditModal(record)}
-                              >
-                                <Edit3 size={13} />
-                                Edit
-                              </button>
-                              <button
-                                type="button"
-                                className="action-btn-delete"
-                                title="Delete Withering Record"
-                                onClick={() => openDeleteModal(record)}
-                              >
-                                <Trash2 size={13} />
-                                Delete
-                              </button>
-                            </div>
-                          </td>
+                          {!isReadOnly && (
+                            <td style={{ textAlign: 'right' }}>
+                              <div className="flex items-center justify-end gap-1.5">
+                                <button
+                                  type="button"
+                                  className="action-btn-edit"
+                                  title="Update Withering Record"
+                                  onClick={() => openEditModal(record)}
+                                >
+                                  <Edit3 size={13} />
+                                  Edit
+                                </button>
+                                <button
+                                  type="button"
+                                  className="action-btn-delete"
+                                  title="Delete Withering Record"
+                                  onClick={() => openDeleteModal(record)}
+                                >
+                                  <Trash2 size={13} />
+                                  Delete
+                                </button>
+                              </div>
+                            </td>
+                          )}
                         </tr>
                       );
                     })

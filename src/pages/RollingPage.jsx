@@ -1,67 +1,79 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import {
   RotateCw, Plus, CheckCircle2, Clock, Activity, Gauge,
   Search, Filter, Edit3, Trash2, X, AlertTriangle, Eye, Factory, Wind, Layers
 } from 'lucide-react';
-import { ROLLING_RECORDS, WITHERING_RECORDS, PRODUCTION_BATCHES } from '../data/mockData';
+import { ROLES } from '../data/mockData';
 import { api } from '../services/api';
 
+const ROLLER_MAP = {
+  'RM-01': 'Orthodox Roller #01',
+  'RM-02': 'Orthodox Roller #02',
+  'RV-01': 'Rotovane Pre-Roller',
+  'RB-01': 'Roll Breaker & Sifter'
+};
+
 export default function RollingPage({ user, onNavigate }) {
-  const [records, setRecords] = useState(ROLLING_RECORDS);
-  const [witheringRecords, setWitheringRecords] = useState(WITHERING_RECORDS);
-  const [batches, setBatches] = useState(PRODUCTION_BATCHES);
+  const isReadOnly = user?.role === ROLES.AERATION_OFFICER || user?.role === ROLES.ADMIN;
+  const [records, setRecords] = useState([]);
+  const [witheringRecords, setWitheringRecords] = useState([]);
+  const [batches, setBatches] = useState([]);
   const [activeTab, setActiveTab] = useState('rolling_records'); // 'rolling_records' | 'production_batches' | 'withering_records'
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState('All'); // 'All' | 'In Progress' | 'Completed'
 
+  const loadRollingData = useCallback(async () => {
+    const [dbBatches, dbLogs] = await Promise.all([api.getBatches(), api.getStageLogs()]);
+    setBatches(Array.isArray(dbBatches) ? dbBatches : []);
+    const logs = Array.isArray(dbLogs) ? dbLogs : [];
+    const witherLogs = logs.filter(l => Number(l.stage_id) === 1);
+    setWitheringRecords(witherLogs.map((l, i) => ({
+      wither_id: l.stage_log_id || (i + 1),
+      batch_id: l.batch_id,
+      trough_no: l.machine_no || `TR-0${i + 1}`,
+      trough_name: `Withering Trough #${String(l.machine_no || `0${i + 1}`).replace('TR-', '')}`,
+      wither_date: String(l.start_time || '').slice(0, 10) || new Date().toISOString().split('T')[0],
+      start_time: String(l.start_time || '').slice(11, 16) || '06:30',
+      end_time: String(l.end_time || '').slice(11, 16) || '...',
+      green_leaf_qty: parseFloat(l.input_weight) || 0,
+      withered_leaf_qty: parseFloat(l.output_weight) || 0,
+      moisture_loss_pct: l.input_weight ? (((l.weight_loss || 0) / l.input_weight) * 100).toFixed(1) : 0,
+      temperature: l.temperature_celsius ?? 24.5,
+      officer_name: 'Withering Officer',
+      status: l.end_time ? 'Completed' : 'In Progress',
+    })));
+    const rollingLogs = logs.filter(l => Number(l.stage_id) === 2);
+    setRecords(rollingLogs.map((l, i) => ({
+      roll_id: l.stage_log_id || (i + 1),
+      stage_log_id: l.stage_log_id,
+      batch_id: l.batch_id,
+      wither_id: 1,
+      roller_no: l.machine_no || `RM-0${i + 1}`,
+      roller_name: ROLLER_MAP[l.machine_no] || `Orthodox Roller #0${i + 1}`,
+      roll_date: String(l.start_time || '').slice(0, 10) || new Date().toISOString().split('T')[0],
+      roll_turn: 'Turn 1 (First Roll)',
+      start_time: String(l.start_time || '').slice(11, 16) || '10:30',
+      end_time: String(l.end_time || '').slice(11, 16) || '...',
+      input_withered_qty: parseFloat(l.input_weight) || 0,
+      output_rolled_qty: parseFloat(l.output_weight) || 0,
+      weight_loss: parseFloat(l.weight_loss) || 0,
+      temperature: l.temperature_celsius ?? 27.5,
+      dhool_percentage: 42.5,
+      roller_rpm: 42,
+      pressure_schedule: '5m On / 5m Off (Medium Pressure)',
+      status: l.end_time ? 'Completed' : 'In Progress',
+      officer_name: user?.name || 'Rolling Officer',
+      remarks: `Batch #${l.batch_id} - Rolling stage log`
+    })));
+  }, [user?.name]);
+
   // Load real production batches and rolling/withering stage logs from DB
   useEffect(() => {
-    api.getBatches().then(data => { if (data && data.length) setBatches(data); });
-    api.getStageLogs().then(data => {
-      if (data && data.length) {
-        const witherLogs = data.filter(l => l.stage_id === 1);
-        if (witherLogs.length) {
-          setWitheringRecords(witherLogs.map((l, i) => ({
-            wither_id: l.stage_log_id || (i + 1),
-            batch_id: l.batch_id,
-            trough_no: l.machine_no || `TR-0${i + 1}`,
-            trough_name: `Withering Trough #0${i + 1}`,
-            wither_date: l.start_time?.split(' ')[0] || new Date().toISOString().split('T')[0],
-            start_time: l.start_time?.split(' ')[1]?.slice(0, 5) || '06:30',
-            end_time: l.end_time?.split(' ')[1]?.slice(0, 5) || '...',
-            green_leaf_qty: l.input_weight || 0,
-            withered_leaf_qty: l.output_weight || 0,
-            moisture_loss_pct: l.input_weight ? (((l.weight_loss || 0) / l.input_weight) * 100).toFixed(1) : 0,
-            temperature: l.temperature_celsius ?? 24.5,
-            status: l.end_time ? 'Completed' : 'In Progress',
-          })));
-        }
-        const rollingLogs = data.filter(l => l.stage_id === 2);
-        if (rollingLogs.length) {
-          setRecords(rollingLogs.map((l, i) => ({
-            roll_id: l.stage_log_id || (i + 1),
-            batch_id: l.batch_id,
-            wither_id: 1,
-            roller_no: l.machine_no || `RM-0${i + 1}`,
-            roller_name: `Orthodox Roller #0${i + 1}`,
-            roll_date: l.start_time?.split(' ')[0] || new Date().toISOString().split('T')[0],
-            roll_turn: 'Turn 1 (First Roll)',
-            start_time: l.start_time?.split(' ')[1]?.slice(0, 5) || '10:30',
-            end_time: l.end_time?.split(' ')[1]?.slice(0, 5) || '...',
-            input_withered_qty: l.input_weight || 0,
-            output_rolled_qty: l.output_weight || 0,
-            weight_loss: l.weight_loss || 0,
-            dhool_percentage: 42.5,
-            roller_rpm: 42,
-            pressure_schedule: '5m On / 5m Off (Medium Pressure)',
-            status: l.end_time ? 'Completed' : 'In Progress',
-            officer_name: user?.name || 'Rolling Officer',
-            remarks: `Batch #${l.batch_id} - Rolling stage log`
-          })));
-        }
-      }
-    });
-  }, []);
+    loadRollingData();
+    const handler = () => loadRollingData();
+    window.addEventListener('teasync:data-changed', handler);
+    return () => window.removeEventListener('teasync:data-changed', handler);
+  }, [loadRollingData]);
 
   // Modals
   const [showAddModal, setShowAddModal] = useState(false);
@@ -89,6 +101,7 @@ export default function RollingPage({ user, onNavigate }) {
     output_rolled_qty: 1140,
     dhool_percentage: 42.0,
     roller_rpm: 42,
+    temperature: 27.5,
     pressure_schedule: '5m On / 5m Off (Medium Pressure)',
     status: 'In Progress',
     officer_name: user?.name || 'Amara Dissanayake',
@@ -131,23 +144,24 @@ export default function RollingPage({ user, onNavigate }) {
       machine_no: formData.roller_no,
       input_weight: inputQty,
       output_weight: outputQty,
+      temperature_celsius: parseFloat(formData.temperature) || 27.5,
       start_time: `${formData.roll_date} ${formData.start_time}:00`,
       end_time: formData.end_time ? `${formData.roll_date} ${formData.end_time}:00` : null
     });
 
+    if (saved?.__error) {
+      showNotification(saved.error || 'Failed to save rolling record.');
+      return;
+    }
+
     const newId = saved?.stage_log_id || (records.length > 0 ? Math.max(...records.map(r => r.roll_id)) + 1 : 1);
-    const rollerMap = {
-      'RM-01': 'Orthodox Roller #01',
-      'RM-02': 'Orthodox Roller #02',
-      'RV-01': 'Rotovane Pre-Roller',
-      'RB-01': 'Roll Breaker & Sifter'
-    };
 
     const newRecord = {
       roll_id: newId,
+      stage_log_id: saved?.stage_log_id,
       batch_id: parseInt(formData.batch_id, 10),
       roller_no: formData.roller_no,
-      roller_name: rollerMap[formData.roller_no] || formData.roller_no,
+      roller_name: ROLLER_MAP[formData.roller_no] || formData.roller_no,
       roll_date: formData.roll_date,
       roll_turn: formData.roll_turn,
       start_time: formData.start_time,
@@ -155,6 +169,7 @@ export default function RollingPage({ user, onNavigate }) {
       input_withered_qty: inputQty,
       output_rolled_qty: outputQty,
       weight_loss: parseFloat(weightLoss.toFixed(1)),
+      temperature: parseFloat(formData.temperature) || 27.5,
       dhool_percentage: parseFloat(formData.dhool_percentage) || 40.0,
       roller_rpm: parseInt(formData.roller_rpm, 10) || 42,
       pressure_schedule: formData.pressure_schedule,
@@ -178,9 +193,10 @@ export default function RollingPage({ user, onNavigate }) {
       roll_date: rec.roll_date,
       roll_turn: rec.roll_turn,
       start_time: rec.start_time,
-      end_time: rec.end_time === '...' ? new Date().toTimeString().slice(0, 5) : rec.end_time,
+      end_time: rec.end_time === '...' || !rec.end_time ? new Date().toTimeString().slice(0, 5) : rec.end_time,
       input_withered_qty: rec.input_withered_qty,
       output_rolled_qty: rec.output_rolled_qty,
+      temperature: rec.temperature ?? 27.5,
       dhool_percentage: rec.dhool_percentage,
       roller_rpm: rec.roller_rpm,
       pressure_schedule: rec.pressure_schedule,
@@ -192,13 +208,33 @@ export default function RollingPage({ user, onNavigate }) {
   };
 
   // 2. Update Rolling Record Handler
-  const handleUpdateRecord = (e) => {
+  const handleUpdateRecord = async (e) => {
     e.preventDefault();
     if (!selectedRecord) return;
 
     const inputQty = parseFloat(formData.input_withered_qty) || 0;
     const outputQty = parseFloat(formData.output_rolled_qty) || 0;
     const weightLoss = Math.max(0, inputQty - outputQty);
+    const tempVal = parseFloat(formData.temperature) || 27.5;
+    const endTimeVal = formData.status === 'Completed'
+      ? `${formData.roll_date} ${formData.end_time || '13:30'}:00`
+      : (formData.end_time ? `${formData.roll_date} ${formData.end_time}:00` : null);
+
+    if (selectedRecord.stage_log_id) {
+      const res = await api.updateStageLog(selectedRecord.stage_log_id, {
+        batch_id: parseInt(formData.batch_id, 10),
+        machine_no: formData.roller_no,
+        input_weight: inputQty,
+        output_weight: outputQty,
+        temperature_celsius: tempVal,
+        start_time: `${formData.roll_date} ${formData.start_time}:00`,
+        end_time: endTimeVal
+      });
+      if (res?.__error) {
+        showNotification(res.error || 'Failed to update rolling record.');
+        return;
+      }
+    }
 
     const updated = records.map(r => {
       if (r.roll_id === selectedRecord.roll_id) {
@@ -206,6 +242,7 @@ export default function RollingPage({ user, onNavigate }) {
           ...r,
           batch_id: parseInt(formData.batch_id, 10),
           roller_no: formData.roller_no,
+          roller_name: ROLLER_MAP[formData.roller_no] || formData.roller_no,
           roll_turn: formData.roll_turn,
           roll_date: formData.roll_date,
           start_time: formData.start_time,
@@ -213,6 +250,7 @@ export default function RollingPage({ user, onNavigate }) {
           input_withered_qty: inputQty,
           output_rolled_qty: outputQty,
           weight_loss: parseFloat(weightLoss.toFixed(1)),
+          temperature: tempVal,
           dhool_percentage: parseFloat(formData.dhool_percentage) || 40.0,
           roller_rpm: parseInt(formData.roller_rpm, 10) || 42,
           pressure_schedule: formData.pressure_schedule,
@@ -236,8 +274,15 @@ export default function RollingPage({ user, onNavigate }) {
   };
 
   // 3. Delete Rolling Record Handler
-  const handleDeleteRecord = () => {
+  const handleDeleteRecord = async () => {
     if (!selectedRecord) return;
+    if (selectedRecord.stage_log_id) {
+      const res = await api.deleteStageLog(selectedRecord.stage_log_id);
+      if (res?.__error) {
+        showNotification(res.error || 'Failed to delete rolling record.');
+        return;
+      }
+    }
     setRecords(records.filter(r => r.roll_id !== selectedRecord.roll_id));
     setShowDeleteModal(false);
     showNotification(`Rolling Record #${selectedRecord.roll_id} deleted successfully!`);
@@ -259,33 +304,40 @@ export default function RollingPage({ user, onNavigate }) {
         </div>
 
         <div className="flex items-center gap-3">
-          <button
-            type="button"
-            className="btn btn-primary flex items-center gap-2"
-            onClick={() => {
-              setFormData({
-                batch_id: 1,
-                roller_no: 'RM-01',
-                roller_name: 'Orthodox Roller #01',
-                roll_date: new Date().toISOString().split('T')[0],
-                roll_turn: 'Turn 1 (First Roll)',
-                start_time: '10:30',
-                end_time: '',
-                input_withered_qty: 1200,
-                output_rolled_qty: 1140,
-                dhool_percentage: 42.0,
-                roller_rpm: 42,
-                pressure_schedule: '5m On / 5m Off (Medium Pressure)',
-                status: 'In Progress',
-                officer_name: user?.name || 'Amara Dissanayake',
-                remarks: 'Standard first roll with medium pressure.'
-              });
-              setShowAddModal(true);
-            }}
-          >
-            <Plus size={18} />
-            Add Rolling Record
-          </button>
+          {isReadOnly ? (
+            <span className="status-badge-pending" style={{ padding: '6px 12px', fontSize: 12 }}>
+              View-Only Mode ({user?.role || 'Read Only'})
+            </span>
+          ) : (
+            <button
+              type="button"
+              className="btn btn-primary flex items-center gap-2"
+              onClick={() => {
+                setFormData({
+                  batch_id: batches[0]?.batch_id || 1,
+                  roller_no: 'RM-01',
+                  roller_name: 'Orthodox Roller #01',
+                  roll_date: new Date().toISOString().split('T')[0],
+                  roll_turn: 'Turn 1 (First Roll)',
+                  start_time: '10:30',
+                  end_time: '',
+                  input_withered_qty: 1200,
+                  output_rolled_qty: 1140,
+                  temperature: 27.5,
+                  dhool_percentage: 42.0,
+                  roller_rpm: 42,
+                  pressure_schedule: '5m On / 5m Off (Medium Pressure)',
+                  status: 'In Progress',
+                  officer_name: user?.name || 'Rolling Officer',
+                  remarks: 'Standard first roll with medium pressure.'
+                });
+                setShowAddModal(true);
+              }}
+            >
+              <Plus size={18} />
+              Add Rolling Record
+            </button>
+          )}
         </div>
       </div>
 
@@ -427,13 +479,13 @@ export default function RollingPage({ user, onNavigate }) {
                     <th>Dhool %</th>
                     <th>Operating Specs</th>
                     <th>Status</th>
-                    <th style={{ textAlign: 'right' }}>Actions</th>
+                    {!isReadOnly && <th style={{ textAlign: 'right' }}>Actions</th>}
                   </tr>
                 </thead>
                 <tbody>
                   {filteredRecords.length === 0 ? (
                     <tr>
-                      <td colSpan="10" style={{ textAlign: 'center', padding: '36px', color: 'var(--slate-400)' }}>
+                      <td colSpan={isReadOnly ? 9 : 10} style={{ textAlign: 'center', padding: '36px', color: 'var(--slate-400)' }}>
                         No rolling records found matching your filter.
                       </td>
                     </tr>
@@ -485,7 +537,7 @@ export default function RollingPage({ user, onNavigate }) {
                         </td>
                         <td>
                           <div className="text-xs font-mono text-slate-100">
-                            {record.roller_rpm} RPM
+                            {record.temperature ?? 27.5}°C &bull; {record.roller_rpm} RPM
                           </div>
                           <div className="text-xs text-muted truncate max-w-[140px]" title={record.remarks}>
                             {record.remarks}
@@ -496,28 +548,30 @@ export default function RollingPage({ user, onNavigate }) {
                             {record.status}
                           </span>
                         </td>
-                        <td style={{ textAlign: 'right' }}>
-                          <div className="flex items-center justify-end gap-1.5">
-                            <button
-                              type="button"
-                              className="action-btn-edit"
-                              title="Update Rolling Record"
-                              onClick={() => openEditModal(record)}
-                            >
-                              <Edit3 size={13} />
-                              Edit
-                            </button>
-                            <button
-                              type="button"
-                              className="action-btn-delete"
-                              title="Delete Rolling Record"
-                              onClick={() => openDeleteModal(record)}
-                            >
-                              <Trash2 size={13} />
-                              Delete
-                            </button>
-                          </div>
-                        </td>
+                        {!isReadOnly && (
+                          <td style={{ textAlign: 'right' }}>
+                            <div className="flex items-center justify-end gap-1.5">
+                              <button
+                                type="button"
+                                className="action-btn-edit"
+                                title="Update Rolling Record"
+                                onClick={() => openEditModal(record)}
+                              >
+                                <Edit3 size={13} />
+                                Edit
+                              </button>
+                              <button
+                                type="button"
+                                className="action-btn-delete"
+                                title="Delete Rolling Record"
+                                onClick={() => openDeleteModal(record)}
+                              >
+                                <Trash2 size={13} />
+                                Delete
+                              </button>
+                            </div>
+                          </td>
+                        )}
                       </tr>
                     ))
                   )}
@@ -824,7 +878,17 @@ export default function RollingPage({ user, onNavigate }) {
                 </div>
               </div>
 
-              <div className="grid grid-cols-3 gap-3">
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-muted mb-1">Temp (°C)</label>
+                  <input
+                    type="number"
+                    step="0.5"
+                    className="input-field w-full"
+                    value={formData.temperature}
+                    onChange={(e) => setFormData({ ...formData, temperature: e.target.value })}
+                  />
+                </div>
                 <div>
                   <label className="block text-xs font-semibold text-muted mb-1">Dhool %</label>
                   <input
@@ -988,7 +1052,7 @@ export default function RollingPage({ user, onNavigate }) {
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-3 gap-3">
                 <div>
                   <label className="block text-xs font-semibold text-muted mb-1">End Time</label>
                   <input
@@ -997,6 +1061,16 @@ export default function RollingPage({ user, onNavigate }) {
                     className="input-field w-full"
                     value={formData.end_time}
                     onChange={(e) => setFormData({ ...formData, end_time: e.target.value })}
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-muted mb-1">Temp (°C)</label>
+                  <input
+                    type="number"
+                    step="0.5"
+                    className="input-field w-full"
+                    value={formData.temperature}
+                    onChange={(e) => setFormData({ ...formData, temperature: e.target.value })}
                   />
                 </div>
                 <div>

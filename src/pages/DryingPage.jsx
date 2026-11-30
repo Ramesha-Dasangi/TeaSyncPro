@@ -1,47 +1,80 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import {
   Flame, Plus, CheckCircle2, Clock, Thermometer, Gauge,
   Search, Filter, Edit3, Trash2, X, AlertTriangle, Eye, Factory, Sparkles, Activity
 } from 'lucide-react';
-import { DRYING_RECORDS, PRODUCTION_BATCHES } from '../data/mockData';
+import { ROLES } from '../data/mockData';
 import { api } from '../services/api';
 
+const DRYER_MAP = {
+  'DM-01': 'Vibro Fluid Bed Dryer #01',
+  'DM-02': 'Endless Chain Pressure Dryer #02',
+  'VFBD-01': 'Continuous Fluid Bed Firing Unit'
+};
+
 export default function DryingPage({ user, onNavigate }) {
-  const [records, setRecords] = useState(DRYING_RECORDS);
-  const [batches, setBatches] = useState(PRODUCTION_BATCHES);
+  const isReadOnly = user?.role === ROLES.GRADING_OFFICER || user?.role === ROLES.ADMIN;
+  const [records, setRecords] = useState([]);
+  const [batches, setBatches] = useState([]);
+  const [allStageLogs, setAllStageLogs] = useState([]);
   const [activeTab, setActiveTab] = useState('drying_records'); // 'drying_records' | 'production_batches'
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState('All'); // 'All' | 'In Progress' | 'Completed'
 
+  const loadDryingData = useCallback(async () => {
+    const [dbBatches, dbLogs] = await Promise.all([api.getBatches(), api.getStageLogs()]);
+    setBatches(Array.isArray(dbBatches) ? dbBatches : []);
+    const logs = Array.isArray(dbLogs) ? dbLogs : [];
+    setAllStageLogs(logs);
+    const dryingLogs = logs.filter(l => Number(l.stage_id) === 4);
+    setRecords(dryingLogs.map((l, i) => ({
+      dry_id: l.stage_log_id || (i + 1),
+      stage_log_id: l.stage_log_id,
+      batch_id: l.batch_id,
+      dryer_no: l.machine_no || `DM-0${i + 1}`,
+      dryer_name: DRYER_MAP[l.machine_no] || `Vibro Fluid Bed Dryer #0${i + 1}`,
+      dry_date: String(l.start_time || '').slice(0, 10) || new Date().toISOString().split('T')[0],
+      start_time: String(l.start_time || '').slice(11, 16) || '18:30',
+      end_time: String(l.end_time || '').slice(11, 16) || '...',
+      input_fermented_qty: parseFloat(l.input_weight) || 0,
+      output_made_tea_qty: parseFloat(l.output_weight) || 0,
+      weight_loss: parseFloat(l.weight_loss) || Math.max(0, (parseFloat(l.input_weight) || 0) - (parseFloat(l.output_weight) || 0)),
+      moisture_out_pct: 2.9,
+      inlet_temp: l.temperature_celsius ?? 125,
+      exhaust_temp: 86,
+      feed_rate_kg_hr: 350,
+      status: l.end_time ? 'Completed' : 'In Progress',
+      officer_name: user?.name || 'Drying Officer',
+      remarks: `Batch #${l.batch_id} - Drying stage log`
+    })));
+  }, [user?.name]);
+
   // Load real production batches and drying stage logs from DB
   useEffect(() => {
-    api.getBatches().then(data => { if (data && data.length) setBatches(data); });
-    api.getStageLogs().then(data => {
-      if (data && data.length) {
-        const dryingLogs = data.filter(l => l.stage_id === 4);
-        if (dryingLogs.length) {
-          setRecords(dryingLogs.map((l, i) => ({
-            dry_id: l.stage_log_id || (i + 1),
-            batch_id: l.batch_id,
-            dryer_no: l.machine_no || `DM-0${i + 1}`,
-            dryer_name: `Vibro Fluid Bed Dryer #0${i + 1}`,
-            dry_date: l.start_time?.split(' ')[0] || new Date().toISOString().split('T')[0],
-            start_time: l.start_time?.split(' ')[1]?.slice(0, 5) || '18:30',
-            end_time: l.end_time?.split(' ')[1]?.slice(0, 5) || '...',
-            input_fermented_qty: l.input_weight || 0,
-            output_made_tea_qty: l.output_weight || 0,
-            moisture_out_pct: 2.9,
-            inlet_temp: l.temperature_celsius ?? 125,
-            exhaust_temp: 86,
-            feed_rate_kg_hr: 350,
-            status: l.end_time ? 'Completed' : 'In Progress',
-            officer_name: user?.name || 'Drying Officer',
-            remarks: `Batch #${l.batch_id} - Drying stage log`
-          })));
-        }
+    loadDryingData();
+    const handler = () => loadDryingData();
+    window.addEventListener('teasync:data-changed', handler);
+    return () => window.removeEventListener('teasync:data-changed', handler);
+  }, [loadDryingData]);
+
+  // Cumulative pipeline wastage summary (Stages 1 Withering -> 4 Drying)
+  const pipelineWastageSummary = useMemo(() => {
+    const stageMap = { 1: 0, 2: 0, 3: 0, 4: 0 };
+    allStageLogs.forEach(l => {
+      const sid = Number(l.stage_id);
+      if (sid >= 1 && sid <= 4) {
+        const loss = parseFloat(l.weight_loss) || Math.max(0, (parseFloat(l.input_weight) || 0) - (parseFloat(l.output_weight) || 0));
+        stageMap[sid] += loss;
       }
     });
-  }, []);
+    const totalPipelineLoss = stageMap[1] + stageMap[2] + stageMap[3] + stageMap[4];
+    const totalBatchLeafIn = batches.reduce((s, b) => s + (parseFloat(b.input_qty) || 0), 0);
+    const totalIndustrialWastage = totalPipelineLoss > 0
+      ? totalPipelineLoss
+      : batches.reduce((s, b) => s + (parseFloat(b.wastage_qty) || 0), 0);
+    const wastagePct = totalBatchLeafIn > 0 ? ((totalIndustrialWastage / totalBatchLeafIn) * 100).toFixed(1) : '0.0';
+    return { stageMap, totalIndustrialWastage, totalBatchLeafIn, wastagePct };
+  }, [allStageLogs, batches]);
 
   // Modals
   const [showAddModal, setShowAddModal] = useState(false);
@@ -114,23 +147,25 @@ export default function DryingPage({ user, onNavigate }) {
       end_time: formData.end_time ? `${formData.dry_date} ${formData.end_time}:00` : null
     });
 
+    if (saved?.__error) {
+      showNotification(saved.error || 'Failed to save drying record.');
+      return;
+    }
+
     const newId = saved?.stage_log_id || (records.length > 0 ? Math.max(...records.map(r => r.dry_id)) + 1 : 1);
-    const dryerMap = {
-      'DM-01': 'Vibro Fluid Bed Dryer #01',
-      'DM-02': 'Endless Chain Pressure Dryer #02',
-      'VFBD-01': 'Continuous Fluid Bed Firing Unit'
-    };
 
     const newRecord = {
       dry_id: newId,
+      stage_log_id: saved?.stage_log_id,
       batch_id: parseInt(formData.batch_id, 10),
       dryer_no: formData.dryer_no,
-      dryer_name: dryerMap[formData.dryer_no] || formData.dryer_no,
+      dryer_name: DRYER_MAP[formData.dryer_no] || formData.dryer_no,
       dry_date: formData.dry_date,
       start_time: formData.start_time,
       end_time: formData.end_time || '...',
       input_fermented_qty: inputQty,
       output_made_tea_qty: outputQty,
+      weight_loss: Math.max(0, inputQty - outputQty),
       moisture_out_pct: parseFloat(formData.moisture_out_pct) || 2.9,
       inlet_temp: parseInt(formData.inlet_temp, 10) || 125,
       exhaust_temp: parseInt(formData.exhaust_temp, 10) || 86,
@@ -154,7 +189,7 @@ export default function DryingPage({ user, onNavigate }) {
       dryer_name: rec.dryer_name,
       dry_date: rec.dry_date,
       start_time: rec.start_time,
-      end_time: rec.end_time === '...' ? new Date().toTimeString().slice(0, 5) : rec.end_time,
+      end_time: rec.end_time === '...' || !rec.end_time ? new Date().toTimeString().slice(0, 5) : rec.end_time,
       input_fermented_qty: rec.input_fermented_qty,
       output_made_tea_qty: rec.output_made_tea_qty,
       moisture_out_pct: rec.moisture_out_pct,
@@ -169,12 +204,32 @@ export default function DryingPage({ user, onNavigate }) {
   };
 
   // 2. Update Drying Record Handler
-  const handleUpdateRecord = (e) => {
+  const handleUpdateRecord = async (e) => {
     e.preventDefault();
     if (!selectedRecord) return;
 
     const inputQty = parseFloat(formData.input_fermented_qty) || 0;
     const outputQty = parseFloat(formData.output_made_tea_qty) || 0;
+    const tempVal = parseInt(formData.inlet_temp, 10) || 125;
+    const endTimeVal = formData.status === 'Completed'
+      ? `${formData.dry_date} ${formData.end_time || '20:30'}:00`
+      : (formData.end_time ? `${formData.dry_date} ${formData.end_time}:00` : null);
+
+    if (selectedRecord.stage_log_id) {
+      const res = await api.updateStageLog(selectedRecord.stage_log_id, {
+        batch_id: parseInt(formData.batch_id, 10),
+        machine_no: formData.dryer_no,
+        input_weight: inputQty,
+        output_weight: outputQty,
+        temperature_celsius: tempVal,
+        start_time: `${formData.dry_date} ${formData.start_time}:00`,
+        end_time: endTimeVal
+      });
+      if (res?.__error) {
+        showNotification(res.error || 'Failed to update drying record.');
+        return;
+      }
+    }
 
     const updated = records.map(r => {
       if (r.dry_id === selectedRecord.dry_id) {
@@ -182,13 +237,15 @@ export default function DryingPage({ user, onNavigate }) {
           ...r,
           batch_id: parseInt(formData.batch_id, 10),
           dryer_no: formData.dryer_no,
+          dryer_name: DRYER_MAP[formData.dryer_no] || formData.dryer_no,
           dry_date: formData.dry_date,
           start_time: formData.start_time,
           end_time: formData.end_time || '...',
           input_fermented_qty: inputQty,
           output_made_tea_qty: outputQty,
+          weight_loss: Math.max(0, inputQty - outputQty),
           moisture_out_pct: parseFloat(formData.moisture_out_pct) || 2.9,
-          inlet_temp: parseInt(formData.inlet_temp, 10) || 125,
+          inlet_temp: tempVal,
           exhaust_temp: parseInt(formData.exhaust_temp, 10) || 86,
           feed_rate_kg_hr: parseInt(formData.feed_rate_kg_hr, 10) || 350,
           status: formData.status,
@@ -211,8 +268,15 @@ export default function DryingPage({ user, onNavigate }) {
   };
 
   // 3. Delete Drying Record Handler
-  const handleDeleteRecord = () => {
+  const handleDeleteRecord = async () => {
     if (!selectedRecord) return;
+    if (selectedRecord.stage_log_id) {
+      const res = await api.deleteStageLog(selectedRecord.stage_log_id);
+      if (res?.__error) {
+        showNotification(res.error || 'Failed to delete drying record.');
+        return;
+      }
+    }
     setRecords(records.filter(r => r.dry_id !== selectedRecord.dry_id));
     setShowDeleteModal(false);
     showNotification(`Drying Record #${selectedRecord.dry_id} deleted successfully!`);
@@ -234,33 +298,39 @@ export default function DryingPage({ user, onNavigate }) {
         </div>
 
         <div className="flex items-center gap-3">
-          <button
-            type="button"
-            className="btn btn-primary flex items-center gap-2"
-            onClick={() => {
-              setFormData({
-                batch_id: 1,
-                dryer_no: 'DM-01',
-                dryer_name: 'Vibro Fluid Bed Dryer #01',
-                dry_date: new Date().toISOString().split('T')[0],
-                start_time: '18:30',
-                end_time: '',
-                input_fermented_qty: 1400,
-                output_made_tea_qty: 420,
-                moisture_out_pct: 2.9,
-                inlet_temp: 126,
-                exhaust_temp: 87,
-                feed_rate_kg_hr: 350,
-                status: 'In Progress',
-                officer_name: user?.name || 'Ruwan Jayawardena',
-                remarks: 'Firing initiated at 126°C. Consistent fluidization achieved.'
-              });
-              setShowAddModal(true);
-            }}
-          >
-            <Plus size={18} />
-            Add Drying Record
-          </button>
+          {isReadOnly ? (
+            <span className="status-badge-pending" style={{ padding: '6px 12px', fontSize: 12 }}>
+              View-Only Mode ({user?.role || 'Read Only'})
+            </span>
+          ) : (
+            <button
+              type="button"
+              className="btn btn-primary flex items-center gap-2"
+              onClick={() => {
+                setFormData({
+                  batch_id: batches[0]?.batch_id || 1,
+                  dryer_no: 'DM-01',
+                  dryer_name: 'Vibro Fluid Bed Dryer #01',
+                  dry_date: new Date().toISOString().split('T')[0],
+                  start_time: '18:30',
+                  end_time: '',
+                  input_fermented_qty: 1400,
+                  output_made_tea_qty: 420,
+                  moisture_out_pct: 2.9,
+                  inlet_temp: 126,
+                  exhaust_temp: 87,
+                  feed_rate_kg_hr: 350,
+                  status: 'In Progress',
+                  officer_name: user?.name || 'Drying Officer',
+                  remarks: 'Firing initiated at 126°C. Consistent fluidization achieved.'
+                });
+                setShowAddModal(true);
+              }}
+            >
+              <Plus size={18} />
+              Add Drying Record
+            </button>
+          )}
         </div>
       </div>
 
@@ -350,6 +420,43 @@ export default function DryingPage({ user, onNavigate }) {
             </div>
           </div>
 
+          {/* Cumulative Pipeline Industrial Wastage Assessment (Withering -> Drying) */}
+          <div className="content-card mb-6">
+            <div className="card-header flex flex-col sm:flex-row justify-between sm:items-center gap-2 mb-4">
+              <div>
+                <h2 className="card-title text-base font-semibold flex items-center gap-2">
+                  <Sparkles size={16} className="text-amber-500" />
+                  Cumulative Industrial Pipeline Wastage (Withering &rarr; Drying)
+                </h2>
+                <p className="text-xs text-muted">
+                  Cumulative moisture evaporation and processing weight loss across Stages 01&ndash;04
+                </p>
+              </div>
+              <span className="status-badge status-badge-warning font-mono">
+                Total Pipeline Loss: {pipelineWastageSummary.totalIndustrialWastage.toLocaleString(undefined, { maximumFractionDigits: 1 })} kg ({pipelineWastageSummary.wastagePct}%)
+              </span>
+            </div>
+            <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+              {[
+                { sid: 1, label: 'Stage 01 · Withering Loss' },
+                { sid: 2, label: 'Stage 02 · Rolling Loss' },
+                { sid: 3, label: 'Stage 03 · Aeration Loss' },
+                { sid: 4, label: 'Stage 04 · Drying Moisture Loss' }
+              ].map(st => (
+                <div
+                  key={st.sid}
+                  className="p-3 rounded-lg border"
+                  style={{ backgroundColor: 'var(--bg-elevated)', borderColor: 'var(--border-subtle)' }}
+                >
+                  <div className="text-xs text-muted">{st.label}</div>
+                  <div className="text-lg font-bold font-mono text-amber-500 mt-1">
+                    {pipelineWastageSummary.stageMap[st.sid].toLocaleString(undefined, { maximumFractionDigits: 1 })} kg
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+
           {/* Records Table Card */}
           <div className="content-card">
             {/* Table Search & Filter Bar */}
@@ -394,13 +501,13 @@ export default function DryingPage({ user, onNavigate }) {
                     <th>Firing Temperatures</th>
                     <th>Feed Rate</th>
                     <th>Status</th>
-                    <th style={{ textAlign: 'right' }}>Actions</th>
+                    {!isReadOnly && <th style={{ textAlign: 'right' }}>Actions</th>}
                   </tr>
                 </thead>
                 <tbody>
                   {filteredRecords.length === 0 ? (
                     <tr>
-                      <td colSpan="10" style={{ textAlign: 'center', padding: '36px', color: 'var(--slate-400)' }}>
+                      <td colSpan={isReadOnly ? 9 : 10} style={{ textAlign: 'center', padding: '36px', color: 'var(--slate-400)' }}>
                         No drying records found matching your filter.
                       </td>
                     </tr>
@@ -469,28 +576,30 @@ export default function DryingPage({ user, onNavigate }) {
                             {record.status}
                           </span>
                         </td>
-                        <td style={{ textAlign: 'right' }}>
-                          <div className="flex items-center justify-end gap-1.5">
-                            <button
-                              type="button"
-                              className="action-btn-edit"
-                              title="Update Drying Record"
-                              onClick={() => openEditModal(record)}
-                            >
-                              <Edit3 size={13} />
-                              Edit
-                            </button>
-                            <button
-                              type="button"
-                              className="action-btn-delete"
-                              title="Delete Drying Record"
-                              onClick={() => openDeleteModal(record)}
-                            >
-                              <Trash2 size={13} />
-                              Delete
-                            </button>
-                          </div>
-                        </td>
+                        {!isReadOnly && (
+                          <td style={{ textAlign: 'right' }}>
+                            <div className="flex items-center justify-end gap-1.5">
+                              <button
+                                type="button"
+                                className="action-btn-edit"
+                                title="Update Drying Record"
+                                onClick={() => openEditModal(record)}
+                              >
+                                <Edit3 size={13} />
+                                Edit
+                              </button>
+                              <button
+                                type="button"
+                                className="action-btn-delete"
+                                title="Delete Drying Record"
+                                onClick={() => openDeleteModal(record)}
+                              >
+                                <Trash2 size={13} />
+                                Delete
+                              </button>
+                            </div>
+                          </td>
+                        )}
                       </tr>
                     ))
                   )}
@@ -529,6 +638,10 @@ export default function DryingPage({ user, onNavigate }) {
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
             {batches.map(batch => {
               const batchDrys = records.filter(r => r.batch_id === batch.batch_id);
+              const batchStageLosses = allStageLogs
+                .filter(l => Number(l.batch_id) === Number(batch.batch_id))
+                .reduce((s, l) => s + (parseFloat(l.weight_loss) || Math.max(0, (parseFloat(l.input_weight) || 0) - (parseFloat(l.output_weight) || 0))), 0);
+              const effectiveLoss = batchStageLosses > 0 ? batchStageLosses : (parseFloat(batch.wastage_qty) || 0);
 
               return (
                 <div key={batch.batch_id} className="telemetry-card">
@@ -559,8 +672,8 @@ export default function DryingPage({ user, onNavigate }) {
                       </span>
                     </div>
                     <div className="flex justify-between">
-                      <span className="text-muted">Expected Wastage:</span>
-                      <span className="text-amber-500 font-medium">{batch.wastage_qty} kg</span>
+                      <span className="text-muted">Cumulative Stage Loss (1&rarr;4):</span>
+                      <span className="text-amber-500 font-medium">{effectiveLoss.toLocaleString(undefined, { maximumFractionDigits: 1 })} kg</span>
                     </div>
                   </div>
 
