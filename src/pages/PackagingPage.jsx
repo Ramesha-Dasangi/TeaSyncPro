@@ -231,7 +231,7 @@ export default function PackagingPage({ user, onNavigate }) {
       <Notification msg={notification} onClose={() => setNotification('')} />
 
       {/* Header */}
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 28 }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 28, gap: 14, flexWrap: 'wrap' }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
           <div style={{ background: 'linear-gradient(135deg, #059669 0%, #10b981 100%)', borderRadius: 12, padding: '10px 12px', display: 'flex', boxShadow: '0 4px 12px rgba(16, 185, 129, 0.25)' }}>
             <Box size={24} color="#ffffff" />
@@ -270,7 +270,7 @@ export default function PackagingPage({ user, onNavigate }) {
       </div>
 
       {/* Main Tabs */}
-      <div style={{ display: 'flex', gap: 8, borderBottom: '2px solid var(--border-color)', marginBottom: 24 }}>
+      <div style={{ display: 'flex', gap: 8, borderBottom: '2px solid var(--border-color)', marginBottom: 24, flexWrap: 'wrap', paddingBottom: 8 }}>
         <button
           className={`tab-nav-btn ${activeTab === 'packaging' ? 'active' : ''}`}
           onClick={() => setActiveTab('packaging')}
@@ -294,7 +294,7 @@ export default function PackagingPage({ user, onNavigate }) {
         <div>
           {/* Toolbar */}
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16, gap: 12, flexWrap: 'wrap' }}>
-            <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
+            <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap', flex: '1 1 300px' }}>
               <div style={{ position: 'relative' }}>
                 <Search size={15} style={{ position: 'absolute', left: 10, top: '50%', transform: 'translateY(-50%)', color: 'var(--text-secondary)' }} />
                 <input
@@ -410,8 +410,8 @@ export default function PackagingPage({ user, onNavigate }) {
       {activeTab === 'graded_tea' && (
         <div>
           {/* Header Bar */}
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
-            <div style={{ position: 'relative', width: 280 }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16, gap: 12, flexWrap: 'wrap' }}>
+            <div style={{ position: 'relative', width: 280, maxWidth: '100%', flex: '1 1 220px' }}>
               <Search size={15} style={{ position: 'absolute', left: 10, top: '50%', transform: 'translateY(-50%)', color: 'var(--text-secondary)' }} />
               <input
                 className="input-field"
