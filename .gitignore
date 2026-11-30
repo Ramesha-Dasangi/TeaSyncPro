@@ -25,3 +25,8 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
+run_server.bat
+
+# Local-only documentation (not for GitHub)
+docs/
+
