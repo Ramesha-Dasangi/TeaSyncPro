@@ -5,9 +5,7 @@ import {
   Pencil, Trash2, Search, Calculator, TrendingUp, AlertCircle,
   Truck, CreditCard, ChevronRight, User
 } from 'lucide-react';
-import {
-  SUPPLIER_PAYMENTS, SUPPLIERS, TEA_COLLECTIONS, DAILY_LEAF_RATES
-} from '../data/mockData';
+import { ROLES } from '../data/mockData';
 import { api } from '../services/api';
 
 const fmtDate = (d) => d ? new Date(d).toLocaleDateString('en-GB') : '—';
@@ -56,6 +54,8 @@ function FormRow({ label, children }) {
 }
 
 export default function FinancePage({ user, onNavigate }) {
+  const isRateReadOnly = user?.role === ROLES.FINANCE_OFFICER;
+  const canDeletePayment = user?.role === ROLES.FACTORY_MANAGER || user?.role === ROLES.ADMIN;
   const [activeTab, setActiveTab] = useState('view_payments'); // 'view_payments' | 'calc_payment' | 'daily_rates'
   const [notification, setNotification] = useState('');
 
@@ -94,36 +94,48 @@ export default function FinancePage({ user, onNavigate }) {
   });
 
   useEffect(() => {
-    // Load real payments, suppliers, collections, rates, finished lots and sales invoices from DB
-    api.getSupplierPayments().then(data => {
-      if (data && data.length) {
-        setPayments(data.map(p => ({
+    const loadFinanceData = () => {
+      api.getSupplierPayments().then(data => {
+        setPayments((Array.isArray(data) ? data : []).map(p => ({
           ...p,
           amount: p.net_payable ?? p.amount ?? 0,
           method: p.payment_method || p.method || 'Bank Transfer',
-          ref_no: p.invoice_no || p.ref_no || `TXN-2026-00${p.payment_id}`,
-          gross_amount: p.gross_amount ?? ((p.net_payable ?? p.amount ?? 0) + (p.deductions ?? 4500)),
-          deductions: p.deductions ?? 4500,
+          ref_no: p.invoice_no || p.ref_no || `TXN-${p.payment_id}`,
+          gross_amount: p.gross_amount ?? ((p.net_payable ?? p.amount ?? 0) + (p.deductions ?? 0)),
+          deductions: p.deductions ?? 0,
           notes: p.notes || (p.billing_month ? `${p.billing_month} Monthly Leaf Settlement` : 'Monthly leaf supply settlement')
         })));
-      }
-    });
-    api.getSuppliers().then(data => { if (data && data.length) setSuppliers(data); });
-    api.getCollections().then(data => { if (data && data.length) setCollections(data); });
-    api.getSalesInvoices().then(data => { if (data && data.length) setSalesInvoices(data); });
-    api.getFinishedOutputs().then(data => { if (data && data.length) setFinishedLots(data); });
-    api.getRates().then(data => {
-      if (data && data.length) {
-        const sorted = [...data].sort((a, b) => new Date(b.effective_date) - new Date(a.effective_date));
+      });
+      api.getSuppliers().then(data => {
+        const list = Array.isArray(data) ? data : [];
+        setSuppliers(list);
+        if (list.length > 0) {
+          setCalcSupplierId(prev => list.some(s => Number(s.supplier_id) === Number(prev)) ? prev : list[0].supplier_id);
+        }
+      });
+      api.getCollections().then(data => {
+        const list = Array.isArray(data) ? data : [];
+        setCollections(list);
+        const latestMonth = list.map(c => String(c.date || '').slice(0, 7)).filter(Boolean).sort().pop();
+        if (latestMonth) setCalcMonth(prev => prev === '2026-09' ? latestMonth : prev);
+      });
+      api.getSalesInvoices().then(data => setSalesInvoices(Array.isArray(data) ? data : []));
+      api.getFinishedOutputs().then(data => setFinishedLots(Array.isArray(data) ? data : []));
+      api.getRates().then(data => {
+        const list = Array.isArray(data) ? data : [];
+        const sorted = [...list].sort((a, b) => new Date(b.effective_date) - new Date(a.effective_date));
         setDailyRates(sorted);
         if (sorted[0]?.rate_per_kg) setCustomRate(sorted[0].rate_per_kg);
-      }
-    });
+      });
+    };
+    loadFinanceData();
+    window.addEventListener('teasync:data-changed', loadFinanceData);
+    return () => window.removeEventListener('teasync:data-changed', loadFinanceData);
   }, []);
 
   // ─── STATE 3: CALCULATE & RECORD PAYMENT ─────────────────────────────────
   const [calcSupplierId, setCalcSupplierId] = useState(1);
-  const [calcMonth, setCalcMonth] = useState('2026-09');
+  const [calcMonth, setCalcMonth] = useState(new Date().toISOString().slice(0, 7));
   const currentRate = dailyRates[0]?.rate_per_kg || 148.50;
   const [customRate, setCustomRate] = useState(currentRate);
 
@@ -139,29 +151,29 @@ export default function FinancePage({ user, onNavigate }) {
     setTimeout(() => setNotification(''), 4000);
   };
 
-  const getSupplier = (id) => suppliers.find(s => s.supplier_id === Number(id)) || suppliers[0] || SUPPLIERS[0];
+  const getSupplier = (id) => suppliers.find(s => Number(s.supplier_id) === Number(id)) || { supplier_id: id, name: `Supplier #${id}`, supplier_type: 'Smallholder', bank_name: '', bank_account: '' };
 
   // ─── Calculation Logic ───────────────────────────────────────────────────
   const supplierCollections = collections.filter(c => {
-    const isSupplier = c.supplier_id === Number(calcSupplierId);
-    const matchesMonth = c.date && c.date.startsWith(calcMonth);
+    const isSupplier = Number(c.supplier_id) === Number(calcSupplierId);
+    const matchesMonth = c.date && String(c.date).startsWith(calcMonth);
     return isSupplier && matchesMonth;
   });
 
-  const totalGrossWeight = supplierCollections.reduce((s, c) => s + c.gross_weight, 0);
-  const totalWaterDeduction = supplierCollections.reduce((s, c) => s + c.water_deduction_kg, 0);
-  const totalNetWeight = supplierCollections.reduce((s, c) => s + c.net_weight, 0);
-  const grossPayment = totalNetWeight * customRate;
-  const totalDeductions = Number(deductions.fertilizer) + Number(deductions.cash_advance) + Number(deductions.transport);
+  const totalGrossWeight = supplierCollections.reduce((s, c) => s + (Number(c.gross_weight) || 0), 0);
+  const totalWaterDeduction = supplierCollections.reduce((s, c) => s + (Number(c.water_deduction_kg) || 0) + (Number(c.bag_deduction_kg) || 0), 0);
+  const totalNetWeight = supplierCollections.reduce((s, c) => s + (Number(c.net_weight) || 0), 0);
+  const grossPayment = totalNetWeight * (Number(customRate) || 0);
+  const totalDeductions = Number(deductions.fertilizer || 0) + Number(deductions.cash_advance || 0) + Number(deductions.transport || 0);
   const netPayable = Math.max(0, grossPayment - totalDeductions);
 
   // ─── Process 2.1: Record Monthly Payment ─────────────────────────────────
   const handleRecordMonthlyPayment = async (status = 'Paid') => {
     const newId = Math.max(...payments.map(p => p.payment_id), 0) + 1;
     const s = getSupplier(calcSupplierId);
-    const leafKg = totalNetWeight > 0 ? totalNetWeight : 350;
-    const grossAmt = grossPayment > 0 ? grossPayment : leafKg * customRate;
-    const netAmt = netPayable > 0 ? netPayable : Math.max(0, grossAmt - totalDeductions);
+    const leafKg = totalNetWeight;
+    const grossAmt = grossPayment;
+    const netAmt = Math.max(0, grossAmt - totalDeductions);
     const method = s?.bank_name ? 'Bank Transfer' : 'Cash';
     const invNo = `INV-${calcMonth}-${Date.now().toString().slice(-4)}`;
 
@@ -204,21 +216,45 @@ export default function FinancePage({ user, onNavigate }) {
 
   // ─── Process 2.2: Update Payment Process ─────────────────────────────────
   const handleUpdatePayment = async () => {
-    await api.updatePaymentStatus(editPayment.payment_id, editPayment.payment_status);
+    const grossVal = Number(editPayment.gross_amount) || 0;
+    const dedVal = Number(editPayment.deductions) || 0;
+    const netVal = Number(editPayment.amount) || Math.max(0, grossVal - dedVal);
+    const saved = await api.updatePayment(editPayment.payment_id, {
+      invoice_no: editPayment.ref_no,
+      pay_date: editPayment.pay_date,
+      gross_amount: grossVal,
+      deductions: dedVal,
+      net_payable: netVal,
+      payment_method: editPayment.method,
+      payment_status: editPayment.payment_status
+    });
+    if (!saved || saved.__error) {
+      notify(saved?.error || 'Failed to update payment in database.');
+      return;
+    }
     setPayments(prev => prev.map(p => p.payment_id === editPayment.payment_id ? {
       ...editPayment,
-      amount: Number(editPayment.amount),
-      gross_amount: Number(editPayment.gross_amount),
-      deductions: Number(editPayment.deductions)
+      ...saved,
+      amount: saved.net_payable ?? netVal,
+      gross_amount: saved.gross_amount ?? grossVal,
+      deductions: saved.deductions ?? dedVal,
+      method: saved.payment_method || editPayment.method,
+      ref_no: saved.invoice_no || editPayment.ref_no
     } : p));
     setEditPayment(null);
-    notify(`Payment #${editPayment.payment_id} updated successfully!`);
+    notify(`Payment #${editPayment.payment_id} updated in database!`);
   };
 
-  const handleDeletePayment = () => {
+  const handleDeletePayment = async () => {
+    const res = await api.deletePayment(deletePayment.payment_id);
+    if (!res || res.__error) {
+      notify(res?.error || 'Failed to delete payment from database.');
+      setDeletePayment(null);
+      return;
+    }
     setPayments(prev => prev.filter(p => p.payment_id !== deletePayment.payment_id));
     setDeletePayment(null);
-    notify(`Payment #${deletePayment.payment_id} removed.`);
+    notify(`Payment #${deletePayment.payment_id} removed from database.`);
   };
 
   // ─── Process 3: Add Daily Rate Process ───────────────────────────────────
@@ -287,8 +323,8 @@ export default function FinancePage({ user, onNavigate }) {
     notify(`Sales Invoice ${inv.invoice_no} marked as Paid!`);
   };
 
-  const totalDisbursed = payments.filter(p => p.payment_status === 'Paid').reduce((s, p) => s + p.amount, 0);
-  const totalPending = payments.filter(p => p.payment_status === 'Pending').reduce((s, p) => s + p.amount, 0);
+  const totalDisbursed = payments.filter(p => p.payment_status === 'Paid').reduce((s, p) => s + (Number(p.amount) || 0), 0);
+  const totalPending = payments.filter(p => p.payment_status === 'Pending').reduce((s, p) => s + (Number(p.amount) || 0), 0);
   const activeSuppliersCount = suppliers.filter(s => s.status !== 'Inactive').length;
 
   const filteredPayments = payments.filter(p => {
@@ -305,7 +341,7 @@ export default function FinancePage({ user, onNavigate }) {
     { label: 'Total Disbursed (Paid)', value: fmtCur(totalDisbursed), sub: `${payments.filter(p => p.payment_status === 'Paid').length} Completed Transfers`, icon: CheckCircle2, color: '#10b981' },
     { label: 'Pending Settlement', value: fmtCur(totalPending), sub: `${payments.filter(p => p.payment_status === 'Pending').length} Pending Approval`, icon: Clock, color: '#f59e0b' },
     { label: 'Active Leaf Rate', value: `Rs. ${currentRate.toFixed(2)}`, sub: `Effective: ${fmtDate(dailyRates[0]?.effective_date)}`, icon: TrendingUp, color: '#3b82f6' },
-    { label: 'Active Suppliers', value: activeSuppliersCount, sub: `${suppliers.filter(s => s.supplier_type === 'Commercial').length} Commercial / ${suppliers.filter(s => s.supplier_type === 'Internal Plucker').length} Pluckers`, icon: User, color: '#8b5cf6' },
+    { label: 'Active Suppliers', value: activeSuppliersCount, sub: `${suppliers.filter(s => s.supplier_type === 'Smallholder').length} Smallholder · ${suppliers.filter(s => s.supplier_type === 'Commercial').length} Commercial · ${suppliers.filter(s => s.supplier_type === 'Internal Plucker').length} Pluckers`, icon: User, color: '#8b5cf6' },
   ];
 
   return (
@@ -329,9 +365,15 @@ export default function FinancePage({ user, onNavigate }) {
             <CheckCircle2 size={16} /> Record &amp; Settle Payment
           </button>
         ) : activeTab === 'daily_rates' ? (
-          <button className="btn-primary" onClick={() => setShowAddRate(true)}>
-            <Plus size={16} /> Add Daily Rate
-          </button>
+          isRateReadOnly ? (
+            <span className="status-badge-pending" style={{ padding: '6px 12px', fontSize: 12 }}>
+              View-Only Daily Rates
+            </span>
+          ) : (
+            <button className="btn-primary" onClick={() => setShowAddRate(true)}>
+              <Plus size={16} /> Add Daily Rate
+            </button>
+          )
         ) : (
           <button className="btn-primary" onClick={() => setActiveTab('calc_payment')}>
             <Calculator size={16} /> Calculate Supplier Payment
@@ -482,13 +524,15 @@ export default function FinancePage({ user, onNavigate }) {
                             >
                               <Pencil size={14} />
                             </button>
-                            <button
-                              title="Delete Payment Record"
-                              className="action-btn-delete"
-                              onClick={() => setDeletePayment(p)}
-                            >
-                              <Trash2 size={14} />
-                            </button>
+                            {canDeletePayment && (
+                              <button
+                                title="Delete Payment Record"
+                                className="action-btn-delete"
+                                onClick={() => setDeletePayment(p)}
+                              >
+                                <Trash2 size={14} />
+                              </button>
+                            )}
                           </div>
                         </td>
                       </tr>
@@ -537,13 +581,14 @@ export default function FinancePage({ user, onNavigate }) {
                 />
               </FormRow>
 
-              <FormRow label="Leaf Buying Rate (Rs./kg)">
+              <FormRow label={isRateReadOnly ? 'Leaf Buying Rate (Rs./kg · View-Only)' : 'Leaf Buying Rate (Rs./kg)'}>
                 <input
                   className="input-field"
                   type="number"
                   step="0.5"
                   value={customRate}
-                  onChange={e => setCustomRate(parseFloat(e.target.value) || 0)}
+                  readOnly={isRateReadOnly}
+                  onChange={e => !isRateReadOnly && setCustomRate(parseFloat(e.target.value) || 0)}
                 />
               </FormRow>
             </div>
@@ -687,9 +732,11 @@ export default function FinancePage({ user, onNavigate }) {
               <h3 style={{ margin: 0, fontSize: 16, fontWeight: 700, color: 'var(--text-primary)' }}>Official Tea Leaf Price Revisions</h3>
               <p style={{ margin: '3px 0 0', fontSize: 12, color: 'var(--text-secondary)' }}>Certified Sri Lanka Tea Board buying benchmarks &amp; estate leaf rates</p>
             </div>
-            <button className="btn-primary" onClick={() => setShowAddRate(true)}>
-              <Plus size={15} /> Add Daily Rate
-            </button>
+            {!isRateReadOnly && (
+              <button className="btn-primary" onClick={() => setShowAddRate(true)}>
+                <Plus size={15} /> Add Daily Rate
+              </button>
+            )}
           </div>
 
           {/* Rates Table */}
